@@ -1,0 +1,10 @@
+# Local self-signed HTTPS dev cert (private key — never publish; bound to a LAN IP)
+.devcert/
+
+# Dependencies (none currently, but just in case)
+node_modules/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,6 @@
+# Honored by Cloudflare Pages and Netlify.
+# Always revalidate so a fresh deploy is picked up on the next reload.
+# The site is tiny, so there's no real cost to skipping the HTTP cache;
+# offline support is handled by the service worker, not this layer.
+/*
+  Cache-Control: public, max-age=0, must-revalidate

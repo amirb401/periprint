@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#111418" />
+  <title>PeriPrint</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">PeriPrint</div>
+    <div class="conn">
+      <span id="statusPill" class="pill pill--off">Disconnected</span>
+      <button id="connectBtn" class="btn btn--ghost">Connect</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab tab--active" data-tab="print">Print</button>
+    <button class="tab" data-tab="setup">Setup &amp; Test</button>
+  </nav>
+
+  <!-- PRINT TAB -->
+  <section id="tab-print" class="panel panel--active">
+    <div class="seg">
+      <button class="seg__btn seg__btn--active" data-mode="text">Text</button>
+      <button class="seg__btn" data-mode="draw">Draw</button>
+    </div>
+
+    <div id="mode-text" class="mode mode--active">
+      <textarea id="textInput" placeholder="Type the prediction…" autocomplete="off" autocapitalize="characters"></textarea>
+    </div>
+
+    <div id="mode-draw" class="mode">
+      <canvas id="drawCanvas" class="draw"></canvas>
+      <div class="draw__controls">
+        <label>Brush <input id="brush" type="range" min="2" max="24" value="8" /></label>
+        <button id="clearDraw" class="btn btn--ghost btn--sm">Clear</button>
+      </div>
+    </div>
+
+    <div class="preview">
+      <div class="preview__label">Preview — exactly what prints</div>
+      <canvas id="preview" class="preview__canvas"></canvas>
+    </div>
+
+    <button id="sendBtn" class="btn btn--primary btn--big" disabled>Send to printer</button>
+    <div class="progress"><div id="progressBar" class="progress__bar"></div></div>
+    <div id="printStatus" class="status"></div>
+  </section>
+
+  <!-- SETUP TAB -->
+  <section id="tab-setup" class="panel">
+    <div class="field">
+      <label for="orientation">Orientation</label>
+      <select id="orientation">
+        <option value="vertical">Vertical — fills the paper length (recommended)</option>
+        <option value="horizontal">Horizontal — across the paper width</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="modelSelect">Printer model (sets print width)</label>
+      <select id="modelSelect">
+        <option value="A6">A6 — 384px (58mm)</option>
+        <option value="A6+">A6+ — 576px</option>
+        <option value="A40">A40 — 1728px (80mm)</option>
+        <option value="A40+">A40+ — 1848px</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="concentration">Darkness (concentration)</label>
+      <select id="concentration">
+        <option value="0">Light</option>
+        <option value="1" selected>Medium</option>
+        <option value="2">Dark</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="feed">Paper feed after print (mm)</label>
+      <input id="feed" type="number" min="0" max="200" value="10" />
+    </div>
+
+    <div class="field">
+      <label for="vpad">Vertical padding above &amp; below text (% each)</label>
+      <input id="vpad" type="number" min="0" max="45" value="10" />
+    </div>
+
+    <div class="actions">
+      <button id="detectBtn" class="btn btn--ghost" disabled>Detect printer info</button>
+      <button id="testBtn" class="btn btn--ghost" disabled>Print test page</button>
+    </div>
+
+    <details class="advanced">
+      <summary>Troubleshooting</summary>
+      <p class="hint">Printer not showing up by name? Use a full scan to pick it manually.</p>
+      <button id="scanAllBtn" class="btn btn--ghost btn--sm">Scan all Bluetooth devices</button>
+
+      <p class="hint" style="margin-top:14px">If prints fail or the printer disconnects, lower the speed. Once a print works, raise chunk size / lower delay to speed it up.</p>
+      <div class="field">
+        <label for="writeMode">Write mode</label>
+        <select id="writeMode">
+          <option value="1" selected>With response (reliable — recommended)</option>
+          <option value="0">Without response (faster, may drop data)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="chunkSize">Chunk size (bytes per write — keep ≤20 unless a larger MTU works)</label>
+        <input id="chunkSize" type="number" min="1" max="512" value="20" />
+      </div>
+      <div class="field">
+        <label for="writeDelay">Delay between chunks (ms)</label>
+        <input id="writeDelay" type="number" min="0" max="200" value="10" />
+      </div>
+    </details>
+
+    <pre id="deviceInfo" class="info"></pre>
+
+    <p class="hint hint--foot">
+      Requires Chrome/Edge on Android (or desktop) over HTTPS. iOS isn’t supported by browsers yet.
+    </p>
+  </section>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

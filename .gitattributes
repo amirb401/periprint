@@ -1,0 +1,4 @@
+# Normalize line endings to LF in the repo (these are served from Linux CDNs).
+* text=auto eol=lf
+*.jpg binary
+*.png binary
