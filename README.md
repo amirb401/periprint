@@ -34,17 +34,20 @@ Web Bluetooth requires a **secure context** (HTTPS, or `localhost`).
 
 **Desktop Chrome (quick check):**
 ```sh
-npx serve .          # or: python -m http.server 8000
-# open http://localhost:8000  (localhost counts as secure)
+npm run serve        # http://localhost:8000  (localhost counts as secure)
 ```
 
-**On the Android phone (the real target):** it must be served over **HTTPS**.
-Easiest is to deploy the folder to any static host:
-- **GitHub Pages** — push these files, enable Pages on the branch.
-- **Netlify / Vercel** — drag-and-drop the folder.
+**On the Android phone (the real target):** it must be served over **HTTPS** —
+either the deployed site, or the local Wi-Fi HTTPS server:
+```sh
+npm run serve:https  # https://<LAN-IP>:8443  (accept the self-signed cert once)
+```
 
-Then open the HTTPS URL in **Chrome on Android** and tap **Add to Home screen**
-to install it as an app.
+**Production hosting & the push-to-deploy workflow** are documented in
+[`DEPLOY.md`](./DEPLOY.md). In short: the repo is connected to a static host
+(Cloudflare Pages / Netlify), so `git push` auto-deploys; reload the phone to
+get the update. Open the HTTPS URL in **Chrome on Android** and tap **Add to
+Home screen** to install it as an app.
 
 > Alternatively, for local testing: connect the phone via USB, enable Chrome
 > `chrome://inspect` port-forwarding to `localhost:8000` — forwarded localhost
