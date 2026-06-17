@@ -8,6 +8,6 @@
     "serve:https": "node serve-https.mjs",
     "serve": "node -e \"import('node:http').then(h=>import('node:fs').then(fs=>import('node:path').then(p=>h.createServer((q,r)=>{let f=decodeURIComponent(q.url.split('?')[0]);if(f==='/')f='/index.html';const fp=p.join(process.cwd(),f);fs.readFile(fp,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const t={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'}[p.extname(fp)]||'application/octet-stream';r.writeHead(200,{'content-type':t,'cache-control':'no-store'});r.end(d)})}).listen(8000,()=>console.log('http://localhost:8000')))))\"",
     "build": "echo \"No build step — static site, files are served as-is.\"",
-    "deploy": "wrangler pages deploy . --project-name=periprint"
+    "deploy": "wrangler deploy"
   }
 }

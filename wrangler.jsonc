@@ -1,0 +1,12 @@
+{
+  // Cloudflare Workers "static assets" config for PeriPrint.
+  // This is a pure static site — no Worker script (no "main"), just assets.
+  // Committing this stops wrangler from auto-generating config interactively
+  // on every build. Files excluded from upload live in .assetsignore.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "periprint",
+  "compatibility_date": "2026-06-17",
+  "assets": {
+    "directory": "."
+  }
+}

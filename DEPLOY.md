@@ -50,13 +50,25 @@ Both honor the repo's `_headers` file, so caching behaves the same either way.
 
 ---
 
+## How the Cloudflare deploy is wired
+
+This repo deploys as a Cloudflare **Workers static-assets** site (the dashboard's
+"Workers & Pages" import created it that way; its deploy command is
+`npx wrangler deploy`). Two repo files keep that deterministic and clean:
+
+- **`wrangler.jsonc`** — declares an assets-only site (`assets.directory: "."`),
+  so wrangler doesn't re-run interactive setup every build.
+- **`.assetsignore`** — excludes `node_modules` (wrangler installs a ~119 MiB
+  `workerd` binary there at build time, which exceeds the 25 MiB asset limit and
+  fails the deploy), plus repo internals and `HANDOFF.md`, from the public site.
+
 ## Alternative: manual CLI deploy (no git connection needed)
 
-If you ever want to push a build straight from your machine instead of via git:
+If you ever want to push straight from your machine instead of via git:
 
 ```sh
 npx wrangler login            # one-time browser login to Cloudflare
-npm run deploy                # wrangler pages deploy . --project-name=periprint
+npm run deploy                # wrangler deploy
 ```
 
 ---

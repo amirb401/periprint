@@ -1,0 +1,22 @@
+# Files that must NOT be published to the live static site.
+# (Cloudflare Workers/Pages reads this from the assets directory; gitignore syntax.)
+
+# Build-time deps that wrangler installs into the repo — the workerd binary here
+# is ~119 MiB and exceeds the 25 MiB asset limit, which broke the first deploy.
+node_modules
+
+# Repo internals
+.git
+.gitignore
+.gitattributes
+.assetsignore
+wrangler.jsonc
+wrangler.toml
+package.json
+package-lock.json
+bun.lockb
+
+# Internal docs (HANDOFF describes the routine — keep it off the public URL) & dev-only files
+*.md
+*.jpg
+serve-https.mjs
