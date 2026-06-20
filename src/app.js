@@ -1,6 +1,6 @@
 // App wiring: UI state, render previews, connect + send over BLE.
 import { MODELS, buildPrintJob, buildQuery, DOTS_PER_MM } from './protocol.js';
-import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter } from './render.js';
+import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter, applyWeight } from './render.js';
 import { WebBluetoothTransport, isWebBluetoothSupported } from './transport/webBluetooth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,7 @@ const state = {
   faintPct: Number(localStorage.getItem('faintPct') ?? 10), // fade intensity 0..100
   jitter: (localStorage.getItem('jitter') ?? '1') === '1', // ink-bleed/wobble on/off
   jitterPct: Number(localStorage.getItem('jitterPct') ?? 25), // wobble intensity 0..100
+  textWeight: Number(localStorage.getItem('textWeight') ?? 0), // text stroke thickness -4..+4
 };
 
 // Stable hash so the faint speckle pattern (and thus the preview) is identical
@@ -99,10 +100,11 @@ function currentSource() {
       orientation: state.orientation,
       font: FONTS[state.font]?.stack,
     });
+    if (state.textWeight) src = applyWeight(src, state.textWeight); // thinner/thicker strokes
   }
   // Hand-done effects: wobble the strokes first, then age the ink. Both are
   // seeded from the content+settings so the preview matches the print exactly.
-  const sig = `${state.mode}|${$('textInput').value}|${state.font}|${state.orientation}`;
+  const sig = `${state.mode}|${$('textInput').value}|${state.font}|${state.orientation}|${state.textWeight}`;
   if (state.jitter && state.jitterPct > 0) {
     src = applyJitter(src, state.jitterPct, hashStr(`${sig}|j${state.jitterPct}`));
   }
@@ -225,17 +227,24 @@ async function printCanvas(src, label = 'Printing') {
     concentration: Number($('concentration').value),
     feed: Math.round(Number($('feed').value) * DOTS_PER_MM),
   });
+  const kb = (b) => (b / 1024).toFixed(1);
   try {
     $('sendBtn').disabled = true;
     setStatus('Sending…', 'busy');
     setProgress(0);
+    const t0 = performance.now();
     await printer.write(job, (sent, total) => {
       const f = sent / total;
       setProgress(f);
       setStatus(`Sending… ${Math.round(f * 100)}%`, 'busy');
+      const el = (performance.now() - t0) / 1000;
+      const rate = el > 0 ? sent / el : 0;            // bytes/sec so far
+      const eta = rate > 0 ? (total - sent) / rate : 0;
+      setPrintStatus(`${kb(sent)} / ${kb(total)} KB · ${rate ? kb(rate) : '–'} KB/s · ETA ${eta.toFixed(0)}s`);
     });
+    const secs = (performance.now() - t0) / 1000;
     setStatus('Sent ✓', 'ok');
-    setPrintStatus(`${label} sent to printer (${job.length} bytes).`);
+    setPrintStatus(`${label}: ${kb(job.length)} KB in ${secs.toFixed(1)}s · ${kb(job.length / secs)} KB/s`);
     setTimeout(() => setProgress(0), 1200);
   } catch (e) {
     setStatus('Error', 'err');
@@ -318,6 +327,13 @@ $('jitterPct').addEventListener('input', (e) => {
   syncEffectUI();
   updatePreview();
 });
+function weightLabel(v) { return v === 0 ? 'Normal' : v < 0 ? `Thinner ${v}` : `Thicker +${v}`; }
+$('textWeight').addEventListener('input', (e) => {
+  state.textWeight = Number(e.target.value);
+  localStorage.setItem('textWeight', String(state.textWeight));
+  $('textWeightVal').textContent = weightLabel(state.textWeight);
+  updatePreview();
+});
 
 // ---------- init ----------
 $('modelSelect').value = state.model;
@@ -327,6 +343,8 @@ $('faintOn').checked = state.faint;
 $('faintPct').value = state.faintPct;
 $('jitterOn').checked = state.jitter;
 $('jitterPct').value = state.jitterPct;
+$('textWeight').value = state.textWeight;
+$('textWeightVal').textContent = weightLabel(state.textWeight);
 syncEffectUI();
 const savedPreset = localStorage.getItem('speedPreset') || 'balanced';
 $('speedPreset').value = savedPreset;

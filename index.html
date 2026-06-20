@@ -33,6 +33,10 @@
 
     <div id="mode-text" class="mode mode--active">
       <textarea id="textInput" placeholder="Type the prediction…" autocomplete="off" autocapitalize="characters"></textarea>
+      <div class="draw__controls">
+        <label>Thickness <input id="textWeight" type="range" min="-4" max="4" value="0" /></label>
+        <span id="textWeightVal" class="muted">Normal</span>
+      </div>
     </div>
 
     <div id="mode-draw" class="mode">

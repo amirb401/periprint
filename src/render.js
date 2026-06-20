@@ -154,6 +154,47 @@ export function applyJitter(srcCanvas, pct, seed = 1) {
   return c;
 }
 
+// Adjust stroke thickness of whatever is drawn (the text "brush"): positive
+// `steps` dilate the ink (thicker, marker-like), negative erode it (thinner,
+// fine-pen). Each step is ~1px at the 384px print resolution. Returns a NEW
+// canvas; binarizes (fine — it prints 1-bit anyway). 0 is a no-op.
+export function applyWeight(srcCanvas, steps) {
+  const n = Math.round(steps);
+  if (!n) return srcCanvas;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(srcCanvas, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  let ink = new Uint8Array(w * h);
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
+    const lum = d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    ink[p] = lum < 128 ? 1 : 0;
+  }
+  const dilate = n > 0;
+  const at = (a, x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : a[y * w + x]);
+  for (let s = 0; s < Math.abs(n); s++) {
+    const next = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const nbrs = ink[p] && at(ink, x - 1, y) && at(ink, x + 1, y) && at(ink, x, y - 1) && at(ink, x, y + 1);
+        const any = ink[p] || at(ink, x - 1, y) || at(ink, x + 1, y) || at(ink, x, y - 1) || at(ink, x, y + 1);
+        next[p] = dilate ? (any ? 1 : 0) : (nbrs ? 1 : 0);
+      }
+    }
+    ink = next;
+  }
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
+    const v = ink[p] ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
 // Pack a canvas to a 1-bit raster. Pads height up so it's an exact byte grid.
 // threshold: luminance (0..255) below which a pixel is treated as "ink".
 export function canvasToRaster(canvas, rowBytes, threshold = 128) {
