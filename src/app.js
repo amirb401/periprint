@@ -1,6 +1,6 @@
 // App wiring: UI state, render previews, connect + send over BLE.
 import { MODELS, buildPrintJob, buildQuery, DOTS_PER_MM } from './protocol.js';
-import { renderText, canvasToRaster, renderTestPattern, applyFaint } from './render.js';
+import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter } from './render.js';
 import { WebBluetoothTransport, isWebBluetoothSupported } from './transport/webBluetooth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,7 +12,9 @@ const state = {
   orientation: localStorage.getItem('orient') || 'fill', // 'fill' (big, rotated) | 'upright'
   font: localStorage.getItem('font') || 'marker', // 'marker' | 'caveat' | 'clean'
   faint: (localStorage.getItem('faint') ?? '1') === '1', // faded-ink effect on/off
-  faintPct: Number(localStorage.getItem('faintPct') ?? 30), // fade intensity 0..100
+  faintPct: Number(localStorage.getItem('faintPct') ?? 10), // fade intensity 0..100
+  jitter: (localStorage.getItem('jitter') ?? '1') === '1', // ink-bleed/wobble on/off
+  jitterPct: Number(localStorage.getItem('jitterPct') ?? 25), // wobble intensity 0..100
 };
 
 // Stable hash so the faint speckle pattern (and thus the preview) is identical
@@ -98,9 +100,14 @@ function currentSource() {
       font: FONTS[state.font]?.stack,
     });
   }
+  // Hand-done effects: wobble the strokes first, then age the ink. Both are
+  // seeded from the content+settings so the preview matches the print exactly.
+  const sig = `${state.mode}|${$('textInput').value}|${state.font}|${state.orientation}`;
+  if (state.jitter && state.jitterPct > 0) {
+    src = applyJitter(src, state.jitterPct, hashStr(`${sig}|j${state.jitterPct}`));
+  }
   if (state.faint && state.faintPct > 0) {
-    const sig = `${state.mode}|${$('textInput').value}|${state.font}|${state.orientation}|${state.faintPct}`;
-    src = applyFaint(src, state.faintPct, hashStr(sig));
+    src = applyFaint(src, state.faintPct, hashStr(`${sig}|f${state.faintPct}`));
   }
   return src;
 }
@@ -178,7 +185,35 @@ function applyTransportSettings() {
   printer.chunkSize = Math.max(1, Number($('chunkSize').value) || 20);
   printer.writeDelay = Math.max(0, Number($('writeDelay').value) || 0);
 }
-['writeMode', 'chunkSize', 'writeDelay'].forEach((id) => $(id).addEventListener('change', applyTransportSettings));
+// Speed presets drive the low-level write knobs. "Balanced"/"Fast" use no-response
+// writes (Chrome still awaits each, giving OS backpressure) which are far faster
+// than acknowledged writes; the small delay keeps the printer's buffer from
+// overflowing. "Fast" also tries larger chunks — the transport auto-drops to 20
+// bytes if the ATT MTU is too small, so it can't hard-fail.
+const SPEED_PRESETS = {
+  reliable: { writeMode: '1', chunkSize: 20, writeDelay: 10 },
+  balanced: { writeMode: '0', chunkSize: 20, writeDelay: 5 },
+  fast: { writeMode: '0', chunkSize: 180, writeDelay: 3 },
+};
+function applyPreset(name) {
+  const p = SPEED_PRESETS[name];
+  if (p) { // programmatic .value set does NOT fire 'change', so no custom-flip loop
+    $('writeMode').value = p.writeMode;
+    $('chunkSize').value = p.chunkSize;
+    $('writeDelay').value = p.writeDelay;
+  }
+  applyTransportSettings();
+}
+$('speedPreset').addEventListener('change', (e) => {
+  localStorage.setItem('speedPreset', e.target.value);
+  applyPreset(e.target.value);
+});
+// Manually touching a low-level knob flips the preset to "Custom".
+['writeMode', 'chunkSize', 'writeDelay'].forEach((id) => $(id).addEventListener('change', () => {
+  $('speedPreset').value = 'custom';
+  localStorage.setItem('speedPreset', 'custom');
+  applyTransportSettings();
+}));
 
 // ---------- printing ----------
 async function printCanvas(src, label = 'Printing') {
@@ -253,20 +288,34 @@ $('fontSelect').addEventListener('change', async (e) => {
   await fontReady(state.font); // load before rendering or canvas falls back to Arial
   updatePreview();
 });
-function syncFaintUI() {
+function syncEffectUI() {
   $('faintPct').disabled = !state.faint;
   $('faintPctVal').textContent = `${state.faintPct}%`;
+  $('jitterPct').disabled = !state.jitter;
+  $('jitterPctVal').textContent = `${state.jitterPct}%`;
 }
 $('faintOn').addEventListener('change', (e) => {
   state.faint = e.target.checked;
   localStorage.setItem('faint', state.faint ? '1' : '0');
-  syncFaintUI();
+  syncEffectUI();
   updatePreview();
 });
 $('faintPct').addEventListener('input', (e) => {
   state.faintPct = Number(e.target.value);
   localStorage.setItem('faintPct', String(state.faintPct));
-  syncFaintUI();
+  syncEffectUI();
+  updatePreview();
+});
+$('jitterOn').addEventListener('change', (e) => {
+  state.jitter = e.target.checked;
+  localStorage.setItem('jitter', state.jitter ? '1' : '0');
+  syncEffectUI();
+  updatePreview();
+});
+$('jitterPct').addEventListener('input', (e) => {
+  state.jitterPct = Number(e.target.value);
+  localStorage.setItem('jitterPct', String(state.jitterPct));
+  syncEffectUI();
   updatePreview();
 });
 
@@ -276,7 +325,12 @@ $('orientation').value = state.orientation;
 $('fontSelect').value = state.font;
 $('faintOn').checked = state.faint;
 $('faintPct').value = state.faintPct;
-syncFaintUI();
+$('jitterOn').checked = state.jitter;
+$('jitterPct').value = state.jitterPct;
+syncEffectUI();
+const savedPreset = localStorage.getItem('speedPreset') || 'balanced';
+$('speedPreset').value = savedPreset;
+applyPreset(savedPreset); // pushes write-mode/chunk/delay into the transport
 sizeDrawCanvas();
 updatePreview();
 // Load the chosen font, then re-render so the preview uses it (not the fallback).

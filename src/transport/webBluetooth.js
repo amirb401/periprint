@@ -150,17 +150,28 @@ export class WebBluetoothTransport extends EventTarget {
   async write(bytes, onProgress) {
     if (!this.writeChar) throw new Error('Not connected.');
     const total = bytes.length;
-    for (let off = 0; off < total; off += this.chunkSize) {
+    let off = 0;
+    while (off < total) {
       const chunk = bytes.subarray(off, Math.min(off + this.chunkSize, total));
-      for (let attempt = 1; ; attempt++) {
-        try { await this._writeChunk(chunk); break; }
+      let sent = false;
+      for (let attempt = 1; !sent; attempt++) {
+        try { await this._writeChunk(chunk); sent = true; }
         catch (e) {
+          // Chunk bigger than the negotiated ATT MTU ("invalid attribute length"):
+          // permanently drop to the MTU-safe 20 bytes and re-slice from here. Lets
+          // a "fast" larger-chunk setting auto-recover on stacks stuck at MTU 23.
+          if (/length|attribute/i.test(e.message || '') && this.chunkSize > 20) {
+            this.chunkSize = 20;
+            break;
+          }
           if (!this.connected || attempt >= 5) throw e;
           await sleep(50 * attempt); // back off, let the OS write queue drain
         }
       }
+      if (!sent) continue; // re-slice the same offset with the reduced chunk size
+      off += chunk.length;
       if (this.writeDelay) await sleep(this.writeDelay); // pace so the printer keeps up
-      if (onProgress) onProgress(Math.min(off + chunk.length, total), total);
+      if (onProgress) onProgress(Math.min(off, total), total);
     }
   }
 

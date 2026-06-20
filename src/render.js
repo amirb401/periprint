@@ -128,6 +128,32 @@ export function applyFaint(srcCanvas, pct, seed = 1) {
   return c;
 }
 
+// "Ink bleed / jitter": nudge each row horizontally by a small, smoothly varying
+// amount so straight strokes get a hand-drawn wobble (vertical strokes go wavy).
+// `pct` 0..100 scales the max offset (~6px at 100%). Uses a mean-reverting random
+// walk so the wobble looks organic, not like torn rows. Deterministic given
+// `seed`; returns a NEW canvas (input untouched).
+export function applyJitter(srcCanvas, pct, seed = 1) {
+  const amt = Math.min(100, Math.max(0, pct)) / 100;
+  const maxOff = Math.round(amt * 6);
+  if (maxOff <= 0) return srcCanvas;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h); // shifting exposes a strip on one side — keep it white
+  const rand = mulberry32(seed >>> 0 || 1);
+  let off = 0;
+  for (let y = 0; y < h; y++) {
+    off = off * 0.85 + (rand() - 0.5) * maxOff * 0.7; // smooth wander around 0
+    if (off > maxOff) off = maxOff;
+    if (off < -maxOff) off = -maxOff;
+    ctx.drawImage(srcCanvas, 0, y, w, 1, Math.round(off), y, w, 1);
+  }
+  return c;
+}
+
 // Pack a canvas to a 1-bit raster. Pads height up so it's an exact byte grid.
 // threshold: luminance (0..255) below which a pixel is treated as "ink".
 export function canvasToRaster(canvas, rowBytes, threshold = 128) {
