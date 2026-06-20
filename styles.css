@@ -1,3 +1,17 @@
+/* Bundled handwritten fonts (local, so the offline PWA keeps working at a venue). */
+@font-face {
+  font-family: "Permanent Marker";
+  src: url("fonts/PermanentMarker.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Caveat";
+  src: url("fonts/Caveat.ttf") format("truetype");
+  font-weight: 400 700; /* variable font — canvas "bold" maps to 700 */
+  font-display: swap;
+}
+
 :root {
   --bg: #0e1116;
   --surface: #171b22;
@@ -104,6 +118,10 @@ body {
 /* setup fields */
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label { font-size: 14px; color: var(--muted); }
+.field label.row { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
+.field label.row input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.field input[type=range] { width: 100%; accent-color: var(--accent); }
+.muted { color: var(--muted); }
 select, input[type=number] {
   padding: 12px; font-size: 16px; background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 10px;

@@ -69,6 +69,16 @@ compatible and on the right width before a show. If their printer doesn't show
 up by name, **Troubleshooting → Scan all Bluetooth devices** lets them pick it
 manually.
 
+## Fonts
+
+Bundled in `fonts/` so the app prints handwritten text offline:
+- **Permanent Marker** (Apache License 2.0) — bold marker style, prints best.
+- **Caveat** (SIL Open Font License 1.1) — casual script.
+
+The **Faded ink** option (Setup tab) fakes aged/written-earlier ink by randomly
+dropping a fraction of the 1-bit dots and eroding stroke edges — the effect is
+deterministic, so the on-screen preview matches the print exactly.
+
 ## Notes / limits
 - Web Bluetooth is **not** available in any iOS browser yet (Android/desktop
   only). The transport is isolated in `src/transport/` so an iOS path (e.g. a

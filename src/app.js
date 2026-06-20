@@ -1,6 +1,6 @@
 // App wiring: UI state, render previews, connect + send over BLE.
 import { MODELS, buildPrintJob, buildQuery, DOTS_PER_MM } from './protocol.js';
-import { renderText, canvasToRaster, renderTestPattern } from './render.js';
+import { renderText, canvasToRaster, renderTestPattern, applyFaint } from './render.js';
 import { WebBluetoothTransport, isWebBluetoothSupported } from './transport/webBluetooth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -10,7 +10,32 @@ const state = {
   model: localStorage.getItem('model') || 'A6',
   mode: 'text', // 'text' | 'draw'
   orientation: localStorage.getItem('orient') || 'fill', // 'fill' (big, rotated) | 'upright'
+  font: localStorage.getItem('font') || 'marker', // 'marker' | 'caveat' | 'clean'
+  faint: (localStorage.getItem('faint') ?? '1') === '1', // faded-ink effect on/off
+  faintPct: Number(localStorage.getItem('faintPct') ?? 30), // fade intensity 0..100
 };
+
+// Stable hash so the faint speckle pattern (and thus the preview) is identical
+// to what actually prints for the same text + settings.
+function hashStr(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+// Font choices. `stack` is what the canvas renders with; `load` (if set) is the
+// face we must wait for before drawing, or the canvas falls back to Arial and
+// also mis-measures the fit. Bundled locally so the offline PWA still works.
+const FONTS = {
+  marker: { stack: '"Permanent Marker", cursive', load: 'bold 64px "Permanent Marker"' },
+  caveat: { stack: '"Caveat", cursive', load: 'bold 64px "Caveat"' },
+  clean: { stack: 'Arial, Helvetica, sans-serif', load: null },
+};
+function fontReady(key) {
+  const f = FONTS[key] || FONTS.clean;
+  if (!f.load || !document.fonts?.load) return Promise.resolve();
+  return document.fonts.load(f.load).catch(() => {});
+}
 
 // ---------- status helpers ----------
 function setStatus(text, kind = 'off') {
@@ -61,10 +86,23 @@ $('clearDraw').addEventListener('click', () => { sizeDrawCanvas(); updatePreview
 
 // ---------- source + preview ----------
 function currentSource() {
-  if (state.mode === 'draw') return draw;
-  const text = $('textInput').value.trim();
-  if (!text) return null;
-  return renderText(text, width(), { paddingPct: Number($('vpad').value) || 0, orientation: state.orientation });
+  let src;
+  if (state.mode === 'draw') {
+    src = draw;
+  } else {
+    const text = $('textInput').value.trim();
+    if (!text) return null;
+    src = renderText(text, width(), {
+      paddingPct: Number($('vpad').value) || 0,
+      orientation: state.orientation,
+      font: FONTS[state.font]?.stack,
+    });
+  }
+  if (state.faint && state.faintPct > 0) {
+    const sig = `${state.mode}|${$('textInput').value}|${state.font}|${state.orientation}|${state.faintPct}`;
+    src = applyFaint(src, state.faintPct, hashStr(sig));
+  }
+  return src;
 }
 function updatePreview() {
   const src = currentSource();
@@ -209,12 +247,41 @@ $('orientation').addEventListener('change', (e) => {
   sizeDrawCanvas();
   updatePreview();
 });
+$('fontSelect').addEventListener('change', async (e) => {
+  state.font = e.target.value;
+  localStorage.setItem('font', state.font);
+  await fontReady(state.font); // load before rendering or canvas falls back to Arial
+  updatePreview();
+});
+function syncFaintUI() {
+  $('faintPct').disabled = !state.faint;
+  $('faintPctVal').textContent = `${state.faintPct}%`;
+}
+$('faintOn').addEventListener('change', (e) => {
+  state.faint = e.target.checked;
+  localStorage.setItem('faint', state.faint ? '1' : '0');
+  syncFaintUI();
+  updatePreview();
+});
+$('faintPct').addEventListener('input', (e) => {
+  state.faintPct = Number(e.target.value);
+  localStorage.setItem('faintPct', String(state.faintPct));
+  syncFaintUI();
+  updatePreview();
+});
 
 // ---------- init ----------
 $('modelSelect').value = state.model;
 $('orientation').value = state.orientation;
+$('fontSelect').value = state.font;
+$('faintOn').checked = state.faint;
+$('faintPct').value = state.faintPct;
+syncFaintUI();
 sizeDrawCanvas();
 updatePreview();
+// Load the chosen font, then re-render so the preview uses it (not the fallback).
+fontReady(state.font).then(updatePreview);
+if (document.fonts?.ready) document.fonts.ready.then(updatePreview);
 if (!isWebBluetoothSupported()) {
   setStatus('Unsupported', 'err');
   setPrintStatus('Web Bluetooth not available. Open in Chrome/Edge on Android or desktop, over HTTPS.');

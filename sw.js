@@ -16,6 +16,8 @@ const ASSETS = [
   './src/render.js',
   './src/protocol.js',
   './src/transport/webBluetooth.js',
+  './fonts/PermanentMarker.ttf',
+  './fonts/Caveat.ttf',
 ];
 
 self.addEventListener('install', (e) => {

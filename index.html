@@ -64,6 +64,26 @@
     </div>
 
     <div class="field">
+      <label for="fontSelect">Font</label>
+      <select id="fontSelect">
+        <option value="marker">Handwritten — marker (bold, prints best)</option>
+        <option value="caveat">Handwritten — casual script</option>
+        <option value="clean">Clean — block letters</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="faintOn" class="row">
+        <input id="faintOn" type="checkbox" />
+        Faded ink — looks written a while ago, not freshly printed
+      </label>
+    </div>
+    <div class="field">
+      <label for="faintPct">Fade amount <span id="faintPctVal" class="muted">30%</span></label>
+      <input id="faintPct" type="range" min="0" max="100" value="30" />
+    </div>
+
+    <div class="field">
       <label for="modelSelect">Printer model (sets print width)</label>
       <select id="modelSelect">
         <option value="A6">A6 — 384px (58mm)</option>

@@ -72,6 +72,62 @@ export function renderText(text, printWidth, opts = {}) {
   return canvas;
 }
 
+// Deterministic PRNG (mulberry32) so a given seed always yields the same
+// speckle pattern — that's how the preview can exactly match the print.
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// "Faded ink" effect: make the strokes look written-a-while-ago rather than
+// freshly printed. Since the printer is 1-bit (a dot is on or off, no grey), we
+// fake fading by removing a fraction of the ink dots — more aggressively at
+// stroke edges (so lines also thin out), lightly in the interior (so fills go
+// patchy). `pct` 0..100 sets the intensity. Deterministic given `seed`.
+// Returns a NEW canvas; the input is left untouched.
+export function applyFaint(srcCanvas, pct, seed = 1) {
+  const amt = Math.min(100, Math.max(0, pct)) / 100;
+  if (amt <= 0) return srcCanvas;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(srcCanvas, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+
+  // Snapshot the ink map first so erosion doesn't cascade within one pass.
+  const ink = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const lum = d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      ink[y * w + x] = lum < 128 ? 1 : 0;
+    }
+  }
+  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : ink[y * w + x]);
+  const rand = mulberry32(seed >>> 0 || 1);
+  const pInside = 0.45 * amt; // overall thinning of fills
+  const pEdge = 0.85 * amt;   // stronger erosion at edges -> thinner strokes
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!ink[y * w + x]) continue;
+      const edge = !at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || !at(x, y + 1);
+      if (rand() < (edge ? pEdge : pInside)) {
+        const i = (y * w + x) * 4;
+        d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255; // erase this dot
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
 // Pack a canvas to a 1-bit raster. Pads height up so it's an exact byte grid.
 // threshold: luminance (0..255) below which a pixel is treated as "ink".
 export function canvasToRaster(canvas, rowBytes, threshold = 128) {
