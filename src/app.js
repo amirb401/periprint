@@ -9,7 +9,7 @@ const printer = new WebBluetoothTransport();
 const state = {
   model: localStorage.getItem('model') || 'A6',
   mode: 'text', // 'text' | 'draw'
-  orientation: localStorage.getItem('orientation') || 'vertical', // 'vertical' | 'horizontal'
+  orientation: localStorage.getItem('orient') || 'fill', // 'fill' (big, rotated) | 'upright'
 };
 
 // ---------- status helpers ----------
@@ -31,8 +31,8 @@ let drawing = false, lastPt = null;
 function sizeDrawCanvas() {
   const w = width();
   draw.width = w;
-  // Portrait surface for vertical orientation so drawings fill the paper length.
-  draw.height = Math.round(w * (state.orientation === 'vertical' ? 1.6 : 0.7));
+  // Portrait surface for the big 'fill' orientation so drawings fill the paper length.
+  draw.height = Math.round(w * (state.orientation === 'upright' ? 0.7 : 1.6));
   const ctx = draw.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, draw.width, draw.height);
@@ -205,7 +205,7 @@ $('modelSelect').addEventListener('change', (e) => {
 });
 $('orientation').addEventListener('change', (e) => {
   state.orientation = e.target.value;
-  localStorage.setItem('orientation', state.orientation);
+  localStorage.setItem('orient', state.orientation);
   sizeDrawCanvas();
   updatePreview();
 });

@@ -5,13 +5,14 @@
 // Render `text` as large as possible, black-on-white, centered, onto a canvas
 // `printWidth` px wide. Returns the canvas.
 //
-// orientation 'vertical' (default): text is rotated 90° so it runs DOWN the
-// paper length — a number can then be huge. The glyph height fills the printer
-// width; `paddingPct`% blank is added before/after along the length.
-// orientation 'horizontal': normal reading direction, fit to the printer width,
-// with `paddingPct`% blank above/below.
+// orientation 'fill' (default): text is rotated 90° so it runs DOWN the paper
+// length — a number can then be huge. The glyph height fills the printer width;
+// `paddingPct`% blank is added before/after along the length. (This is the
+// big-sideways look you read by turning the strip.)
+// orientation 'upright': normal reading direction, fit to the printer width,
+// with `paddingPct`% blank above/below (smaller, reads directly off the strip).
 export function renderText(text, printWidth, opts = {}) {
-  const { orientation = 'vertical', paddingPct = 10, font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2, hMargin = 16, maxFont = 1200 } = opts;
+  const { orientation = 'fill', paddingPct = 10, font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2, hMargin = 16, maxFont = 1200 } = opts;
   const lines = (text || '').replace(/\r/g, '').split('\n');
   const measure = document.createElement('canvas').getContext('2d');
   const pad = Math.min(0.45, Math.max(0, paddingPct / 100));
@@ -23,7 +24,7 @@ export function renderText(text, printWidth, opts = {}) {
     return 8;
   };
 
-  if (orientation === 'horizontal') {
+  if (orientation === 'upright') {
     const usable = printWidth - hMargin * 2;
     const fs = fitFont(() => Math.max(...lines.map((l) => measure.measureText(l || ' ').width)) <= usable);
     const lineH = Math.round(fs * lineSpacing);
@@ -44,7 +45,7 @@ export function renderText(text, printWidth, opts = {}) {
     return canvas;
   }
 
-  // vertical: rotate 90°. The stacked line block fills the printer width (cross
+  // fill: rotate 90°. The stacked line block fills the printer width (cross
   // axis); the line length becomes the print length (down the paper).
   const crossBudget = printWidth * 0.92; // small side margins
   const fs = fitFont((s) => lines.length * (s * lineSpacing) <= crossBudget);
