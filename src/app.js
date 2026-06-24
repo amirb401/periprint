@@ -56,6 +56,29 @@ const currentType = () => PRINTER_TYPES[state.printerType];
 const width = () => MODELS[state.model].width;
 const rowBytes = () => MODELS[state.model].rowBytes;
 
+// Union of every configured printer's BLE filters, so the chooser surfaces ANY
+// supported printer (not just the selected type) while still hiding unrelated
+// Bluetooth devices. The connected device's name then picks the actual type.
+function allPrinterFilters() {
+  const namePrefixes = [];
+  const services = [];
+  for (const t of Object.values(PRINTER_TYPES)) {
+    for (const p of t.namePrefixes) if (!namePrefixes.includes(p)) namePrefixes.push(p);
+    for (const s of t.services) if (!services.includes(s)) services.push(s);
+  }
+  return { namePrefixes, services };
+}
+
+// Map an advertised device name back to a printer type, so the correct protocol
+// is used even if the dropdown was left on the wrong one.
+function detectTypeFromName(name) {
+  if (!name) return null;
+  for (const [key, t] of Object.entries(PRINTER_TYPES)) {
+    if (t.namePrefixes.some((p) => name.startsWith(p))) return key;
+  }
+  return null;
+}
+
 // Rebuild the model dropdown for the active printer type, and make sure the
 // selected model actually belongs to it.
 function populateModels() {
@@ -196,6 +219,10 @@ async function refreshBattery() {
 }
 
 function onConnected() {
+  // The chooser shows any supported printer, so trust the connected device's
+  // name over the dropdown and switch type/protocol to match what's attached.
+  const detected = detectTypeFromName(printer.device?.name);
+  if (detected && detected !== state.printerType) setPrinterType(detected);
   applyTransportSettings();
   reconnectAttempt = 0;
   clearTimeout(reconnectTimer);
@@ -265,8 +292,7 @@ async function connect(acceptAll = false) {
     // first use or an explicit full scan. The chooser filter follows the chosen
     // printer type so e.g. a Phomemo "T02" shows up too.
     if (acceptAll || !printer.device) {
-      const t = currentType();
-      await printer.requestDevice(acceptAll, { namePrefixes: t.namePrefixes, services: t.services });
+      await printer.requestDevice(acceptAll, allPrinterFilters());
     }
     await printer.connect();
   } catch (e) {
@@ -383,19 +409,25 @@ $('detectBtn').addEventListener('click', async () => {
 function applyTypeUI() {
   $('concentrationField').style.display = currentType().concentration ? '' : 'none';
 }
-$('printerType').addEventListener('change', (e) => {
-  state.printerType = e.target.value;
-  localStorage.setItem('printerType', state.printerType);
-  // A different type means a different device name + protocol, so drop the
-  // current pairing and force a fresh Connect against the right filter.
-  if (printer.connected) printer.disconnect();
-  printer.device = null;
-  $('connectBtn').textContent = 'Connect';
-  setStatus('Disconnected', 'off');
+// Apply a printer type (protocol, models, UI) WITHOUT touching the connection —
+// used both by the dropdown and by auto-detect on connect.
+function setPrinterType(type) {
+  state.printerType = type;
+  localStorage.setItem('printerType', type);
+  $('printerType').value = type;
   populateModels();
   applyTypeUI();
   sizeDrawCanvas();
   updatePreview();
+}
+$('printerType').addEventListener('change', (e) => {
+  // Manual switch implies a different device, so drop the current pairing and
+  // force a fresh Connect.
+  if (printer.connected) printer.disconnect();
+  printer.device = null;
+  $('connectBtn').textContent = 'Connect';
+  setStatus('Disconnected', 'off');
+  setPrinterType(e.target.value);
 });
 $('modelSelect').addEventListener('change', (e) => {
   state.model = e.target.value;

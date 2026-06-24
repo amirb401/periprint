@@ -4,6 +4,10 @@
 # Dependencies (none currently, but just in case)
 node_modules/
 
+# Wrangler local state / cache (holds the Cloudflare account id) and tool config
+.wrangler/
+.claude/
+
 # OS / editor cruft
 .DS_Store
 Thumbs.db
