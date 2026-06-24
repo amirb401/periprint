@@ -7,6 +7,13 @@ node_modules
 
 # Repo internals
 .git
+# Local/dev-only dot-dirs. The git auto-deploy never sees these (they're
+# git-ignored), but a CLI `wrangler deploy` reads the whole working tree, so
+# they MUST be excluded here or secrets (the .devcert private key, the cached
+# Cloudflare account id) would be published to the live URL.
+.devcert
+.wrangler
+.claude
 .gitignore
 .gitattributes
 .assetsignore
