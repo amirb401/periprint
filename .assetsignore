@@ -27,3 +27,30 @@ bun.lockb
 *.md
 *.jpg
 serve-https.mjs
+
+# Defence-in-depth: never publish anything that looks like a secret/credential,
+# even a new file the rules above don't name. `wrangler deploy` reads the whole
+# working tree, so this is the backstop that keeps keys/tokens off the live URL.
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.cer
+*.crt
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+.ssh
+.aws
+.npmrc
+.netrc
+*.local.json
+*secret*
+*credential*
+*password*
+*.token
+auth.json

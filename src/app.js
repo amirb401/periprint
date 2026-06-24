@@ -13,12 +13,24 @@ const state = {
   orientation: localStorage.getItem('orient') || 'fill', // 'fill' (big, rotated) | 'upright'
   font: localStorage.getItem('font') || 'marker', // 'marker' | 'caveat' | 'clean'
   faint: (localStorage.getItem('faint') ?? '1') === '1', // faded-ink effect on/off
-  faintPct: Number(localStorage.getItem('faintPct') ?? 10), // fade intensity 0..100
+  faintPct: Number(localStorage.getItem('faintPct') ?? 5), // fade intensity 0..100
   jitter: (localStorage.getItem('jitter') ?? '1') === '1', // ink-bleed/wobble on/off
   jitterPct: Number(localStorage.getItem('jitterPct') ?? 25), // wobble intensity 0..100
-  textWeight: Number(localStorage.getItem('textWeight') ?? 0), // text stroke thickness -4..+4
+  textWeight: Number(localStorage.getItem('textWeight') ?? 0), // text stroke thickness -10..+4
   pageMm: Number(localStorage.getItem('pageMm') ?? 5.8), // minimum printed strip length (mm)
 };
+
+// One-time push of updated effect defaults to devices that saved older values.
+// Bump the version when the baked-in defaults change; it overwrites those keys
+// once, then leaves later manual tweaks alone.
+const DEFAULTS_VERSION = '2026-06-24a';
+if (localStorage.getItem('defaultsVersion') !== DEFAULTS_VERSION) {
+  state.faintPct = 5;
+  state.jitterPct = 25;
+  localStorage.setItem('faintPct', String(state.faintPct));
+  localStorage.setItem('jitterPct', String(state.jitterPct));
+  localStorage.setItem('defaultsVersion', DEFAULTS_VERSION);
+}
 
 // Stable hash so the faint speckle pattern (and thus the preview) is identical
 // to what actually prints for the same text + settings.
