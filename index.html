@@ -31,6 +31,12 @@
       <button class="seg__btn" data-mode="draw">Draw</button>
     </div>
 
+    <!-- Kept high up (right under Text/Draw) so the on-screen keyboard, which
+         docks to the bottom of the screen, can't cover it while typing. -->
+    <button id="sendBtn" class="btn btn--primary btn--big" disabled>Send to printer</button>
+    <div class="progress"><div id="progressBar" class="progress__bar"></div></div>
+    <div id="printStatus" class="status"></div>
+
     <div id="mode-text" class="mode mode--active">
       <textarea id="textInput" placeholder="Type the prediction…" autocomplete="off" autocapitalize="characters"></textarea>
       <div class="draw__controls">
@@ -51,10 +57,6 @@
       <div class="preview__label">Preview — exactly what prints</div>
       <canvas id="preview" class="preview__canvas"></canvas>
     </div>
-
-    <button id="sendBtn" class="btn btn--primary btn--big" disabled>Send to printer</button>
-    <div class="progress"><div id="progressBar" class="progress__bar"></div></div>
-    <div id="printStatus" class="status"></div>
   </section>
 
   <!-- SETUP TAB -->
@@ -125,6 +127,12 @@
     <div class="field">
       <label for="vpad">Vertical padding above &amp; below text (% each)</label>
       <input id="vpad" type="number" min="0" max="45" value="10" />
+    </div>
+
+    <div class="field">
+      <label for="pageMm">Page size — minimum printed length <span id="pageMmVal" class="muted">5.8 mm</span></label>
+      <input id="pageMm" type="range" min="0" max="15" step="0.1" value="5.8" />
+      <p class="hint">Pads short prints so every strip is at least this long.</p>
     </div>
 
     <div class="field">

@@ -195,6 +195,23 @@ export function applyWeight(srcCanvas, steps) {
   return c;
 }
 
+// Enforce a minimum printed length: if the source is shorter than `minPx`,
+// return a NEW canvas of that height with the content centered on white (adds
+// blank leader/trailer). Shorter sources are returned untouched. The canvas
+// width matches the print width 1:1, so `minPx` == page-length in dots.
+export function padToLength(srcCanvas, minPx) {
+  const min = Math.round(minPx || 0);
+  if (min <= 0 || srcCanvas.height >= min) return srcCanvas;
+  const c = document.createElement('canvas');
+  c.width = srcCanvas.width;
+  c.height = min;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(srcCanvas, 0, Math.round((min - srcCanvas.height) / 2));
+  return c;
+}
+
 // Pack a canvas to a 1-bit raster. Pads height up so it's an exact byte grid.
 // threshold: luminance (0..255) below which a pixel is treated as "ink".
 export function canvasToRaster(canvas, rowBytes, threshold = 128) {

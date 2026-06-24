@@ -1,6 +1,6 @@
 // App wiring: UI state, render previews, connect + send over BLE.
 import { MODELS, buildPrintJob, buildQuery, DOTS_PER_MM } from './protocol.js';
-import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter, applyWeight } from './render.js';
+import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter, applyWeight, padToLength } from './render.js';
 import { WebBluetoothTransport, isWebBluetoothSupported } from './transport/webBluetooth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,6 +16,7 @@ const state = {
   jitter: (localStorage.getItem('jitter') ?? '1') === '1', // ink-bleed/wobble on/off
   jitterPct: Number(localStorage.getItem('jitterPct') ?? 25), // wobble intensity 0..100
   textWeight: Number(localStorage.getItem('textWeight') ?? 0), // text stroke thickness -4..+4
+  pageMm: Number(localStorage.getItem('pageMm') ?? 5.8), // minimum printed strip length (mm)
 };
 
 // Stable hash so the faint speckle pattern (and thus the preview) is identical
@@ -111,6 +112,8 @@ function currentSource() {
   if (state.faint && state.faintPct > 0) {
     src = applyFaint(src, state.faintPct, hashStr(`${sig}|f${state.faintPct}`));
   }
+  // Enforce the minimum page length last so the padding isn't eroded by effects.
+  src = padToLength(src, state.pageMm * DOTS_PER_MM);
   return src;
 }
 function updatePreview() {
@@ -126,6 +129,12 @@ function updatePreview() {
 }
 $('textInput').addEventListener('input', updatePreview);
 $('vpad').addEventListener('input', updatePreview);
+$('pageMm').addEventListener('input', (e) => {
+  state.pageMm = Number(e.target.value);
+  localStorage.setItem('pageMm', String(state.pageMm));
+  $('pageMmVal').textContent = `${state.pageMm} mm`;
+  updatePreview();
+});
 
 // ---------- mode + tab switching ----------
 document.querySelectorAll('.seg__btn').forEach((b) => b.addEventListener('click', () => {
@@ -144,21 +153,81 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
 }));
 
 // ---------- connection ----------
+let printing = false;          // true while a job is on the wire (pauses battery polls)
+let battery = null;            // last known battery %, shown on the status pill
+let batteryTimer = null;       // periodic battery refresh while connected
+let reconnectAttempt = 0;      // backoff counter for the auto-reconnect loop
+let reconnectTimer = null;
+
+// Show "Connected · 76%" — battery appended once we've read it.
+function showConnected() {
+  setStatus(battery != null ? `Connected · ${battery}%` : 'Connected', 'ok');
+}
+
+// Read the battery level and refresh the pill. Skipped during a print so the
+// query can't interleave with raster bytes on the same characteristic.
+async function refreshBattery() {
+  if (!printer.connected || printing) return;
+  try {
+    const bat = await printer.ask(buildQuery('battery'));
+    if (bat.length >= 2) { battery = bat[1]; showConnected(); }
+  } catch { /* transient — try again on the next tick */ }
+}
+
 function onConnected() {
   applyTransportSettings();
-  setStatus(`Connected (${printer.path})`, 'ok');
+  reconnectAttempt = 0;
+  clearTimeout(reconnectTimer);
+  showConnected();
   setPrintStatus(`Connected via ${printer.path} channel · ${printer.notifyChars.length} notify channel(s).`);
   $('sendBtn').disabled = false;
   $('detectBtn').disabled = false;
   $('testBtn').disabled = false;
   $('connectBtn').textContent = 'Reconnect';
+  refreshBattery();
+  clearInterval(batteryTimer);
+  batteryTimer = setInterval(refreshBattery, 60000); // poll once a minute
 }
 printer.addEventListener('connected', onConnected);
 printer.addEventListener('disconnected', () => {
-  setStatus('Disconnected', 'off');
+  clearInterval(batteryTimer);
+  battery = null;
   $('sendBtn').disabled = true;
   $('detectBtn').disabled = true;
   $('testBtn').disabled = true;
+  // The OS often drops BLE when the page is backgrounded (e.g. the browser is
+  // minimised). The device is still permitted, so silently reconnect — no
+  // chooser, no user gesture needed — instead of forcing a manual reconnect.
+  scheduleReconnect();
+});
+
+// Re-establish the GATT link with exponential-ish backoff. gatt.connect() on an
+// already-known device needs no user gesture, so this works from the background
+// disconnect handler and when the tab is brought back to the foreground.
+function scheduleReconnect() {
+  if (printer.connected || !printer.device) { setStatus('Disconnected', 'off'); return; }
+  reconnectAttempt++;
+  if (reconnectAttempt > 30) { // give up after a few minutes of trying
+    setStatus('Disconnected', 'off');
+    setPrintStatus('Lost connection to the printer. Tap Reconnect.');
+    return;
+  }
+  setStatus('Reconnecting…', 'busy');
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(async () => {
+    if (printer.connected || !printer.device) return;
+    try { await printer.connect(); } // success fires 'connected' → onConnected
+    catch { scheduleReconnect(); }
+  }, Math.min(5000, 500 * reconnectAttempt));
+}
+
+// Coming back to the foreground: kick a reconnect immediately rather than
+// waiting out the current backoff delay.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !printer.connected && printer.device) {
+    reconnectAttempt = 0;
+    scheduleReconnect();
+  }
 });
 
 async function connect(acceptAll = false) {
@@ -167,6 +236,8 @@ async function connect(acceptAll = false) {
     setPrintStatus('This browser has no Web Bluetooth. Use Chrome/Edge on Android or desktop.');
     return;
   }
+  clearTimeout(reconnectTimer);
+  reconnectAttempt = 0;
   try {
     setStatus('Connecting…', 'busy');
     // Reuse an already-permitted device (skips the chooser); re-prompt only on
@@ -229,6 +300,7 @@ async function printCanvas(src, label = 'Printing') {
   });
   const kb = (b) => (b / 1024).toFixed(1);
   try {
+    printing = true;
     $('sendBtn').disabled = true;
     setStatus('Sending…', 'busy');
     setProgress(0);
@@ -250,7 +322,10 @@ async function printCanvas(src, label = 'Printing') {
     setStatus('Error', 'err');
     setPrintStatus(`Print failed: ${e.message}`);
   } finally {
+    printing = false;
     $('sendBtn').disabled = false;
+    // Restore the "Connected · 76%" pill after the transient Sent/Error state.
+    setTimeout(() => { if (printer.connected && !printing) showConnected(); }, 1500);
   }
 }
 $('sendBtn').addEventListener('click', () => printCanvas(currentSource(), 'Print'));
@@ -345,6 +420,8 @@ $('jitterOn').checked = state.jitter;
 $('jitterPct').value = state.jitterPct;
 $('textWeight').value = state.textWeight;
 $('textWeightVal').textContent = weightLabel(state.textWeight);
+$('pageMm').value = state.pageMm;
+$('pageMmVal').textContent = `${state.pageMm} mm`;
 syncEffectUI();
 const savedPreset = localStorage.getItem('speedPreset') || 'balanced';
 $('speedPreset').value = savedPreset;
