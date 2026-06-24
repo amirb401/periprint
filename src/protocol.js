@@ -94,7 +94,8 @@ export function buildPrintJob(raster, rowBytes, height, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Phomemo T02 — plain ESC/POS. Unlike PeriPage it has no 10ff… reset or
+// Phomemo T02 — plain ESC/POS. Confirmed working on real T02 hardware
+// (2026-06-24). Unlike PeriPage it has no 10ff… reset or
 // concentration commands; it just wants `ESC @` to initialise, then the
 // standard `GS v 0` raster image, then a paper feed. The raster framing is the
 // same GS v 0 the PeriPage path uses, so the bitmap packing is shared.
