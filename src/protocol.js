@@ -11,6 +11,8 @@ export const MODELS = {
   'A6+': { rowBytes: 72,  width: 576  },
   A40:   { rowBytes: 216, width: 1728 },
   'A40+':{ rowBytes: 231, width: 1848 },
+  // Phomemo T02 — 203 dpi, 384-dot head (same width as the A6).
+  T02:   { rowBytes: 48,  width: 384  },
 };
 
 // Read-only info queries. Each is sent, and the reply arrives on the notify
@@ -90,3 +92,67 @@ export function buildPrintJob(raster, rowBytes, height, opts = {}) {
   if (feed > 0) parts.push(buildFeed(feed));
   return concat(parts);
 }
+
+// ---------------------------------------------------------------------------
+// Phomemo T02 — plain ESC/POS. Unlike PeriPage it has no 10ff… reset or
+// concentration commands; it just wants `ESC @` to initialise, then the
+// standard `GS v 0` raster image, then a paper feed. The raster framing is the
+// same GS v 0 the PeriPage path uses, so the bitmap packing is shared.
+//   ESC @            -> 1b 40           (initialise / clear)
+//   GS v 0 m xL xH yL yH <data>         (print raster bit image)
+//   ESC J n          -> 1b 4a nn        (feed n dots) — reused via buildFeed()
+// raster: same format as buildPrintJob (8 px/byte, MSB leftmost, bit 1 = burn).
+export function buildPhomemoJob(raster, rowBytes, height, opts = {}) {
+  const { feed = 60 } = opts; // dots; concentration isn't supported by the T02
+  const parts = [hex('1b40')];
+
+  // GS v 0 carries width/height as little-endian 16-bit, but very tall single
+  // blocks can overrun the printer's buffer, so split into <=256-row stripes.
+  for (let y = 0; y < height; y += 0x100) {
+    const chunkH = Math.min(0x100, height - y);
+    parts.push(concat([
+      hex('1d763000'),
+      Uint8Array.of(rowBytes & 0xff, (rowBytes >> 8) & 0xff),
+      Uint8Array.of(chunkH & 0xff, (chunkH >> 8) & 0xff),
+    ]));
+    parts.push(raster.subarray(y * rowBytes, (y + chunkH) * rowBytes));
+  }
+
+  if (feed > 0) parts.push(buildFeed(feed));
+  return concat(parts);
+}
+
+// ---------------------------------------------------------------------------
+// Printer-type registry. Each entry bundles everything that differs between
+// supported printers: which models/widths it has, how to find it over BLE, the
+// job encoder, and which diagnostic queries it understands. Adding a printer is
+// a matter of adding an entry here — the app, transport and render pipeline stay
+// generic. `services` are advertised-service UUIDs used as an extra BLE filter
+// (16-bit ints are fine); leave empty to match by name only.
+export const PRINTER_TYPES = {
+  peripage: {
+    label: 'PeriPage',
+    models: ['A6', 'A6+', 'A40', 'A40+'],
+    modelLabels: {
+      A6: 'A6 — 384px (58mm)',
+      'A6+': 'A6+ — 576px',
+      A40: 'A40 — 1728px (80mm)',
+      'A40+': 'A40+ — 1848px',
+    },
+    namePrefixes: ['PeriPage', 'PERIPAGE', 'Peripage', 'PeriPager'],
+    services: [],            // matched by name (preserves existing behaviour)
+    concentration: true,     // supports the 10ff10 darkness command
+    queries: true,           // supports the 10ff… info/battery queries
+    buildJob: buildPrintJob,
+  },
+  phomemoT02: {
+    label: 'Phomemo T02',
+    models: ['T02'],
+    modelLabels: { T02: 'T02 — 384px (53mm)' },
+    namePrefixes: ['T02', 'Phomemo', 'PHOMEMO'],
+    services: [0xff00],      // also surface it by its advertised print service
+    concentration: false,
+    queries: false,
+    buildJob: buildPhomemoJob,
+  },
+};

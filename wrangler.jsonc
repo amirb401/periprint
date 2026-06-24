@@ -8,5 +8,17 @@
   "compatibility_date": "2026-06-17",
   "assets": {
     "directory": "."
+  },
+  // Separate "dev" deploy target: a distinct Worker (periprint-dev) with its own
+  // *.workers.dev URL, so you can test changes there without touching the
+  // git-auto-deployed prod worker above. Deploy with: npm run deploy:dev
+  // (env config isn't inherited, so name + assets are repeated here).
+  "env": {
+    "dev": {
+      "name": "periprint-dev",
+      "assets": {
+        "directory": "."
+      }
+    }
   }
 }

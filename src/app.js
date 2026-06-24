@@ -1,5 +1,5 @@
 // App wiring: UI state, render previews, connect + send over BLE.
-import { MODELS, buildPrintJob, buildQuery, DOTS_PER_MM } from './protocol.js';
+import { MODELS, PRINTER_TYPES, buildQuery, DOTS_PER_MM } from './protocol.js';
 import { renderText, canvasToRaster, renderTestPattern, applyFaint, applyJitter, applyWeight, padToLength } from './render.js';
 import { WebBluetoothTransport, isWebBluetoothSupported } from './transport/webBluetooth.js';
 
@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const printer = new WebBluetoothTransport();
 
 const state = {
+  printerType: PRINTER_TYPES[localStorage.getItem('printerType')] ? localStorage.getItem('printerType') : 'peripage',
   model: localStorage.getItem('model') || 'A6',
   mode: 'text', // 'text' | 'draw'
   orientation: localStorage.getItem('orient') || 'fill', // 'fill' (big, rotated) | 'upright'
@@ -50,9 +51,29 @@ function setStatus(text, kind = 'off') {
 function setPrintStatus(text) { $('printStatus').textContent = text; }
 function setProgress(frac) { $('progressBar').style.width = `${Math.round(frac * 100)}%`; }
 
-// ---------- model / width ----------
+// ---------- printer type / model / width ----------
+const currentType = () => PRINTER_TYPES[state.printerType];
 const width = () => MODELS[state.model].width;
 const rowBytes = () => MODELS[state.model].rowBytes;
+
+// Rebuild the model dropdown for the active printer type, and make sure the
+// selected model actually belongs to it.
+function populateModels() {
+  const t = currentType();
+  if (!t.models.includes(state.model)) {
+    state.model = t.models[0];
+    localStorage.setItem('model', state.model);
+  }
+  const sel = $('modelSelect');
+  sel.innerHTML = '';
+  for (const key of t.models) {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = t.modelLabels[key] || key;
+    sel.appendChild(opt);
+  }
+  sel.value = state.model;
+}
 
 // ---------- drawing ----------
 const draw = $('drawCanvas');
@@ -167,7 +188,7 @@ function showConnected() {
 // Read the battery level and refresh the pill. Skipped during a print so the
 // query can't interleave with raster bytes on the same characteristic.
 async function refreshBattery() {
-  if (!printer.connected || printing) return;
+  if (!printer.connected || printing || !currentType().queries) return;
   try {
     const bat = await printer.ask(buildQuery('battery'));
     if (bat.length >= 2) { battery = bat[1]; showConnected(); }
@@ -181,7 +202,7 @@ function onConnected() {
   showConnected();
   setPrintStatus(`Connected via ${printer.path} channel · ${printer.notifyChars.length} notify channel(s).`);
   $('sendBtn').disabled = false;
-  $('detectBtn').disabled = false;
+  $('detectBtn').disabled = !currentType().queries; // info queries are PeriPage-only
   $('testBtn').disabled = false;
   $('connectBtn').textContent = 'Reconnect';
   refreshBattery();
@@ -241,8 +262,12 @@ async function connect(acceptAll = false) {
   try {
     setStatus('Connecting…', 'busy');
     // Reuse an already-permitted device (skips the chooser); re-prompt only on
-    // first use or an explicit full scan.
-    if (acceptAll || !printer.device) await printer.requestDevice(acceptAll);
+    // first use or an explicit full scan. The chooser filter follows the chosen
+    // printer type so e.g. a Phomemo "T02" shows up too.
+    if (acceptAll || !printer.device) {
+      const t = currentType();
+      await printer.requestDevice(acceptAll, { namePrefixes: t.namePrefixes, services: t.services });
+    }
     await printer.connect();
   } catch (e) {
     setStatus('Disconnected', 'off');
@@ -294,8 +319,8 @@ async function printCanvas(src, label = 'Printing') {
   if (!src) { setPrintStatus('Nothing to print.'); return; }
   applyTransportSettings();
   const { raster, height } = canvasToRaster(src, rowBytes());
-  const job = buildPrintJob(raster, rowBytes(), height, {
-    concentration: Number($('concentration').value),
+  const job = currentType().buildJob(raster, rowBytes(), height, {
+    concentration: Number($('concentration').value), // ignored by printers that don't support it
     feed: Math.round(Number($('feed').value) * DOTS_PER_MM),
   });
   const kb = (b) => (b / 1024).toFixed(1);
@@ -353,7 +378,25 @@ $('detectBtn').addEventListener('click', async () => {
   info.textContent = Object.entries(out).map(([k, v]) => `${k.padEnd(15)}: ${v}`).join('\n');
 });
 
-// ---------- model select ----------
+// ---------- printer type / model select ----------
+// Show only the controls the active printer supports.
+function applyTypeUI() {
+  $('concentrationField').style.display = currentType().concentration ? '' : 'none';
+}
+$('printerType').addEventListener('change', (e) => {
+  state.printerType = e.target.value;
+  localStorage.setItem('printerType', state.printerType);
+  // A different type means a different device name + protocol, so drop the
+  // current pairing and force a fresh Connect against the right filter.
+  if (printer.connected) printer.disconnect();
+  printer.device = null;
+  $('connectBtn').textContent = 'Connect';
+  setStatus('Disconnected', 'off');
+  populateModels();
+  applyTypeUI();
+  sizeDrawCanvas();
+  updatePreview();
+});
 $('modelSelect').addEventListener('change', (e) => {
   state.model = e.target.value;
   localStorage.setItem('model', state.model);
@@ -411,7 +454,9 @@ $('textWeight').addEventListener('input', (e) => {
 });
 
 // ---------- init ----------
-$('modelSelect').value = state.model;
+$('printerType').value = state.printerType;
+populateModels();
+applyTypeUI();
 $('orientation').value = state.orientation;
 $('fontSelect').value = state.font;
 $('faintOn').checked = state.faint;

@@ -62,6 +62,15 @@
   <!-- SETUP TAB -->
   <section id="tab-setup" class="panel">
     <div class="field">
+      <label for="printerType">Printer type</label>
+      <select id="printerType">
+        <option value="peripage">PeriPage</option>
+        <option value="phomemoT02">Phomemo T02</option>
+      </select>
+      <p class="hint">Pick your printer. This sets how it's found over Bluetooth and how print data is encoded. Reconnect after changing.</p>
+    </div>
+
+    <div class="field">
       <label for="orientation">Number size &amp; orientation</label>
       <select id="orientation">
         <option value="fill">Big — number turned sideways, fills the paper (recommended)</option>
@@ -110,7 +119,7 @@
       </select>
     </div>
 
-    <div class="field">
+    <div class="field" id="concentrationField">
       <label for="concentration">Darkness (concentration)</label>
       <select id="concentration">
         <option value="0">Light</option>

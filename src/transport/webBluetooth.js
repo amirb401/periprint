@@ -49,12 +49,20 @@ export class WebBluetoothTransport extends EventTarget {
   }
 
   // Pick a device. acceptAll=true is a troubleshooting escape hatch for printers
-  // whose advertised name doesn't match the known prefixes.
-  async requestDevice(acceptAll = false) {
+  // whose advertised name doesn't match the known prefixes. `filter` lets the
+  // caller narrow the chooser per printer type ({ namePrefixes, services });
+  // it defaults to the PeriPage name prefixes.
+  async requestDevice(acceptAll = false, filter = {}) {
     const optionalServices = [UART.service, NATIVE.service];
+    const namePrefixes = filter.namePrefixes || NAME_PREFIXES;
+    const services = filter.services || [];
+    const filters = [
+      ...namePrefixes.map((namePrefix) => ({ namePrefix })),
+      ...services.map((s) => ({ services: [s] })),
+    ];
     const options = acceptAll
       ? { acceptAllDevices: true, optionalServices }
-      : { filters: NAME_PREFIXES.map((namePrefix) => ({ namePrefix })), optionalServices };
+      : { filters, optionalServices };
     this.device = await navigator.bluetooth.requestDevice(options);
     this.device.addEventListener('gattserverdisconnected', () => {
       this._emit('disconnected');
