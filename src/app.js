@@ -148,6 +148,8 @@ $('clearDraw').addEventListener('click', () => { sizeDrawCanvas(); updatePreview
 
 // ---------- source + preview ----------
 function currentSource() {
+  // Fixed mode: the target page length in dots (cm -> mm -> dots). 0 = dynamic.
+  const fixedDots = state.dynamicLength ? 0 : Math.round(state.fixedCm * 10 * DOTS_PER_MM);
   let src;
   if (state.mode === 'draw') {
     src = draw;
@@ -158,6 +160,7 @@ function currentSource() {
       paddingPct: Number($('vpad').value) || 0,
       orientation: state.orientation,
       font: FONTS[state.font]?.stack,
+      fitLengthPx: fixedDots, // fixed mode: grow text to fill this length
     });
     if (state.textWeight) src = applyWeight(src, state.textWeight); // thinner/thicker strokes
   }
@@ -170,13 +173,16 @@ function currentSource() {
   if (state.faint && state.faintPct > 0) {
     src = applyFaint(src, state.faintPct, hashStr(`${sig}|f${state.faintPct}`));
   }
-  // Enforce the page length last so the padding isn't eroded by effects.
-  // Dynamic: just a small minimum so very short strips aren't tiny. Fixed: pad
-  // (and centre) to a set length — for clients who print on pre-cut paper.
-  const targetDots = state.dynamicLength
-    ? state.pageMm * DOTS_PER_MM
-    : state.fixedCm * 10 * DOTS_PER_MM; // cm -> mm -> dots
-  src = padToLength(src, targetDots);
+  // Length handling, applied last so effects can't erode the padding:
+  // - Dynamic: pad up to a small minimum so very short strips aren't tiny.
+  // - Fixed text: renderText already sized the canvas to the page (text grown
+  //   to fill it), so nothing more to do.
+  // - Fixed draw: can't refit a drawing's size, so pad/centre it to the page.
+  if (state.dynamicLength) {
+    src = padToLength(src, state.pageMm * DOTS_PER_MM);
+  } else if (state.mode === 'draw') {
+    src = padToLength(src, fixedDots);
+  }
   return src;
 }
 function updatePreview() {

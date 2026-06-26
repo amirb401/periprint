@@ -11,11 +11,18 @@
 // big-sideways look you read by turning the strip.)
 // orientation 'upright': normal reading direction, fit to the printer width,
 // with `paddingPct`% blank above/below (smaller, reads directly off the strip).
+// `fitLengthPx` (optional): force the output to exactly this length (down the
+// paper) and grow the text to fill it, keeping `paddingPct`% blank at each end —
+// for fixed-length (pre-cut paper) printing. The text is still bounded by the
+// printer width, so very short text stays width-limited and simply centers.
+// When omitted (0), the length follows the text size as before.
 export function renderText(text, printWidth, opts = {}) {
-  const { orientation = 'fill', paddingPct = 10, font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2, hMargin = 16, maxFont = 1200 } = opts;
+  const { orientation = 'fill', paddingPct = 10, font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2, hMargin = 16, maxFont = 1200, fitLengthPx = 0 } = opts;
   const lines = (text || '').replace(/\r/g, '').split('\n');
   const measure = document.createElement('canvas').getContext('2d');
   const pad = Math.min(0.45, Math.max(0, paddingPct / 100));
+  const fitLen = fitLengthPx > 0 ? Math.round(fitLengthPx) : 0;
+  const usableLen = fitLen * (1 - 2 * pad); // length available for text after padding
   const fitFont = (budget) => {
     for (let s = maxFont; s >= 8; s -= 2) {
       measure.font = `bold ${s}px ${font}`;
@@ -23,13 +30,36 @@ export function renderText(text, printWidth, opts = {}) {
     }
     return 8;
   };
+  // Real ink extent of the line block at font size `s`: the longest line's width
+  // and the block's true height from actual glyph bounds. The nominal font size
+  // runs ~30% taller than digits, and that slack is exactly what left big blank
+  // margins — so fixed-mode fitting measures the real glyphs instead.
+  const measureBlock = (s) => {
+    measure.font = `bold ${s}px ${font}`;
+    let maxW = 0, glyphH = 0;
+    for (const l of lines) {
+      const m = measure.measureText(l || ' ');
+      maxW = Math.max(maxW, m.width);
+      const h = (m.actualBoundingBoxAscent || s * 0.72) + (m.actualBoundingBoxDescent || s * 0.04);
+      glyphH = Math.max(glyphH, h);
+    }
+    const blockH = (lines.length - 1) * s * lineSpacing + glyphH; // stacked lines + gaps
+    return { maxW, blockH };
+  };
 
   if (orientation === 'upright') {
     const usable = printWidth - hMargin * 2;
-    const fs = fitFont(() => Math.max(...lines.map((l) => measure.measureText(l || ' ').width)) <= usable);
+    // Width-fit as before; when filling a fixed page, also grow the real glyph
+    // block to fill the usable length — take the largest font meeting both.
+    const fs = fitFont((s) => {
+      const b = measureBlock(s);
+      if (b.maxW > usable) return false;
+      if (fitLen && b.blockH > usableLen) return false;
+      return true;
+    });
     const lineH = Math.round(fs * lineSpacing);
     const textH = lines.length * lineH;
-    const height = Math.max(textH + 2, Math.round(textH / (1 - 2 * pad)));
+    const height = fitLen || Math.max(textH + 2, Math.round(textH / (1 - 2 * pad)));
     const top = Math.round((height - textH) / 2);
     const canvas = document.createElement('canvas');
     canvas.width = printWidth;
@@ -48,11 +78,21 @@ export function renderText(text, printWidth, opts = {}) {
   // fill: rotate 90°. The stacked line block fills the printer width (cross
   // axis); the line length becomes the print length (down the paper).
   const crossBudget = printWidth * 0.92; // small side margins
-  const fs = fitFont((s) => lines.length * (s * lineSpacing) <= crossBudget);
+  // Dynamic keeps the original nominal-size fit (length follows the text). Fixed
+  // grows the real glyph block to fill the page: ink height must fit the width
+  // (cross axis) and the line length must fit the usable page length — largest
+  // font meeting both. Measuring real glyphs is what makes the text fill the
+  // width instead of leaving ~30% blank on each side.
+  const fs = fitLen
+    ? fitFont((s) => {
+        const b = measureBlock(s);
+        return b.blockH <= crossBudget && b.maxW <= usableLen;
+      })
+    : fitFont((s) => lines.length * (s * lineSpacing) <= crossBudget);
   const lineH = Math.round(fs * lineSpacing);
   measure.font = `bold ${fs}px ${font}`;
   const textLen = Math.max(...lines.map((l) => measure.measureText(l || ' ').width));
-  const length = Math.max(textLen + 2, Math.round(textLen / (1 - 2 * pad)));
+  const length = fitLen || Math.max(textLen + 2, Math.round(textLen / (1 - 2 * pad)));
 
   const canvas = document.createElement('canvas');
   canvas.width = printWidth;
