@@ -56,6 +56,24 @@ body {
 .pill--busy{ color: #221a00; background: var(--busy); }
 .pill--err { color: #fff; background: var(--err); }
 
+/* battery badge — sits next to the connection pill, shown only while connected */
+.batt {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; font-weight: 600; color: var(--ok);
+}
+.batt[hidden] { display: none; }
+.batt--mid { color: var(--busy); }
+.batt--low { color: var(--err); }
+.batt__icon {
+  position: relative; width: 24px; height: 13px; padding: 1.5px;
+  border: 1.5px solid currentColor; border-radius: 3px;
+}
+.batt__icon::after { /* the positive terminal nub */
+  content: ""; position: absolute; right: -4px; top: 50%; transform: translateY(-50%);
+  width: 2px; height: 5px; background: currentColor; border-radius: 0 1px 1px 0;
+}
+.batt__fill { display: block; height: 100%; width: 0; background: currentColor; border-radius: 1px; transition: width .25s ease; }
+
 /* tabs */
 .tabs { display: flex; border-bottom: 1px solid var(--border); }
 .tab {

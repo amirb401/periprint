@@ -210,24 +210,40 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
 
 // ---------- connection ----------
 let printing = false;          // true while a job is on the wire (pauses battery polls)
-let battery = null;            // last known battery %, shown on the status pill
+let battery = null;            // last known battery %, shown on the battery badge
 let batteryTimer = null;       // periodic battery refresh while connected
+let batteryBusy = false;       // guards against overlapping battery queries
 let reconnectAttempt = 0;      // backoff counter for the auto-reconnect loop
 let reconnectTimer = null;
 
-// Show "Connected · 76%" — battery appended once we've read it.
 function showConnected() {
-  setStatus(battery != null ? `Connected · ${battery}%` : 'Connected', 'ok');
+  setStatus('Connected', 'ok');
+  updateBattery();
 }
 
-// Read the battery level and refresh the pill. Skipped during a print so the
-// query can't interleave with raster bytes on the same characteristic.
+// Paint the battery badge next to the connection pill. Hidden until we have a
+// reading (and on printers like the T02 that don't support the battery query).
+function updateBattery() {
+  const badge = $('batteryBadge');
+  if (battery == null) { badge.hidden = true; return; }
+  const pct = Math.max(0, Math.min(100, battery));
+  badge.hidden = false;
+  badge.className = 'batt' + (pct <= 15 ? ' batt--low' : pct <= 35 ? ' batt--mid' : '');
+  $('batteryFill').style.width = `${pct}%`;
+  $('batteryText').textContent = `${pct}%`;
+}
+
+// Read the battery level and refresh the badge. Skipped during a print so the
+// query can't interleave with raster bytes, and serialised so overlapping polls
+// can't clobber each other's notify replies.
 async function refreshBattery() {
-  if (!printer.connected || printing || !currentType().queries) return;
+  if (!printer.connected || printing || batteryBusy || !currentType().queries) return;
+  batteryBusy = true;
   try {
     const bat = await printer.ask(buildQuery('battery'));
-    if (bat.length >= 2) { battery = bat[1]; showConnected(); }
+    if (bat.length >= 2) { battery = bat[1]; updateBattery(); }
   } catch { /* transient — try again on the next tick */ }
+  finally { batteryBusy = false; }
 }
 
 function onConnected() {
@@ -244,14 +260,17 @@ function onConnected() {
   $('detectBtn').disabled = !currentType().queries; // info queries are PeriPage-only
   $('testBtn').disabled = false;
   $('connectBtn').textContent = 'Reconnect';
-  refreshBattery();
   clearInterval(batteryTimer);
   batteryTimer = setInterval(refreshBattery, 60000); // poll once a minute
+  // The printer often isn't ready to answer the instant it connects, so nudge it
+  // a few times until we get a first reading rather than waiting out the minute.
+  [200, 1500, 4000].forEach((d) => setTimeout(refreshBattery, d));
 }
 printer.addEventListener('connected', onConnected);
 printer.addEventListener('disconnected', () => {
   clearInterval(batteryTimer);
   battery = null;
+  updateBattery();
   $('sendBtn').disabled = true;
   $('detectBtn').disabled = true;
   $('testBtn').disabled = true;
