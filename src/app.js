@@ -17,7 +17,9 @@ const state = {
   jitter: (localStorage.getItem('jitter') ?? '1') === '1', // ink-bleed/wobble on/off
   jitterPct: Number(localStorage.getItem('jitterPct') ?? 25), // wobble intensity 0..100
   textWeight: Number(localStorage.getItem('textWeight') ?? 0), // text stroke thickness -10..+4
-  pageMm: Number(localStorage.getItem('pageMm') ?? 5.8), // minimum printed strip length (mm)
+  pageMm: Number(localStorage.getItem('pageMm') ?? 5.8), // minimum printed strip length (mm), dynamic mode
+  dynamicLength: (localStorage.getItem('dynamicLength') ?? '1') === '1', // on = fit strip to text; off = fixed cm page
+  fixedCm: Number(localStorage.getItem('fixedCm') ?? 11), // fixed page length (cm) when dynamicLength is off
 };
 
 // One-time push of updated effect defaults to devices that saved older values.
@@ -168,8 +170,13 @@ function currentSource() {
   if (state.faint && state.faintPct > 0) {
     src = applyFaint(src, state.faintPct, hashStr(`${sig}|f${state.faintPct}`));
   }
-  // Enforce the minimum page length last so the padding isn't eroded by effects.
-  src = padToLength(src, state.pageMm * DOTS_PER_MM);
+  // Enforce the page length last so the padding isn't eroded by effects.
+  // Dynamic: just a small minimum so very short strips aren't tiny. Fixed: pad
+  // (and centre) to a set length — for clients who print on pre-cut paper.
+  const targetDots = state.dynamicLength
+    ? state.pageMm * DOTS_PER_MM
+    : state.fixedCm * 10 * DOTS_PER_MM; // cm -> mm -> dots
+  src = padToLength(src, targetDots);
   return src;
 }
 function updatePreview() {
@@ -189,6 +196,23 @@ $('pageMm').addEventListener('input', (e) => {
   state.pageMm = Number(e.target.value);
   localStorage.setItem('pageMm', String(state.pageMm));
   $('pageMmVal').textContent = `${state.pageMm} mm`;
+  updatePreview();
+});
+// Show the dynamic-minimum control only in dynamic mode, the fixed-length control
+// only in fixed mode.
+function applyLengthUI() {
+  $('dynamicField').style.display = state.dynamicLength ? '' : 'none';
+  $('fixedCmField').style.display = state.dynamicLength ? 'none' : '';
+}
+$('dynamicLength').addEventListener('change', (e) => {
+  state.dynamicLength = e.target.checked;
+  localStorage.setItem('dynamicLength', state.dynamicLength ? '1' : '0');
+  applyLengthUI();
+  updatePreview();
+});
+$('fixedCm').addEventListener('input', (e) => {
+  state.fixedCm = Math.max(1, Number(e.target.value) || 11);
+  localStorage.setItem('fixedCm', String(state.fixedCm));
   updatePreview();
 });
 
@@ -530,6 +554,9 @@ $('textWeight').value = state.textWeight;
 $('textWeightVal').textContent = weightLabel(state.textWeight);
 $('pageMm').value = state.pageMm;
 $('pageMmVal').textContent = `${state.pageMm} mm`;
+$('dynamicLength').checked = state.dynamicLength;
+$('fixedCm').value = state.fixedCm;
+applyLengthUI();
 syncEffectUI();
 const savedPreset = localStorage.getItem('speedPreset') || 'balanced';
 $('speedPreset').value = savedPreset;

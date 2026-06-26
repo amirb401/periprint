@@ -143,9 +143,23 @@
     </div>
 
     <div class="field">
+      <label for="dynamicLength" class="row">
+        <input id="dynamicLength" type="checkbox" checked />
+        Dynamic length — fit the strip to the text
+      </label>
+      <p class="hint">On: print just as long as the text needs (use the whole roll). Off: print a fixed page length with the text centered, for pre-cut paper.</p>
+    </div>
+
+    <div class="field" id="dynamicField">
       <label for="pageMm">Page size — minimum printed length <span id="pageMmVal" class="muted">5.8 mm</span></label>
       <input id="pageMm" type="range" min="0" max="15" step="0.1" value="5.8" />
       <p class="hint">Pads short prints so every strip is at least this long.</p>
+    </div>
+
+    <div class="field" id="fixedCmField">
+      <label for="fixedCm">Fixed page length (cm)</label>
+      <input id="fixedCm" type="number" min="1" max="50" step="0.5" value="11" />
+      <p class="hint">Prints exactly this length every time, with the text centered (e.g. 11 cm pre-cut paper).</p>
     </div>
 
     <div class="field">
