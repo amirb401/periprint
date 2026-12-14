@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hw job generator</title>
+<pre id="out">pending</pre>
+<script type="module">
+// Hardware test-job generator: renders slips with the app's REAL pipeline
+// (src/ui/compose.js + render/layout/protocol) and emits rasters as JSON, so a
+// native BLE rig (tests/hw/rig.py) prints exactly what the app would.
+//   ?set=cal            calibration ruler
+//   ?set=center&g=12    centring samples with tear gap 12 mm
+//   ?set=drop&g=12      one fixed-length slip for the mid-print drop test
+import * as render from '../../src/render.js';
+import * as layout from '../../src/core/layout.js';
+import * as protocol from '../../src/protocol.js';
+import { composeSlip, fontReady } from '../../src/ui/compose.js';
+import { DEFAULTS } from '../../src/ui/settings.js';
+
+const q = new URLSearchParams(location.search);
+const set = q.get('set') || 'cal';
+const g = Number(q.get('g') ?? 10);
+const model = q.get('model') || 'A6';
+const M = protocol.MODELS[model];
+const dpm = Number(q.get('dpm') || (model === 'A6+' ? 12 : 8));
+const engine = { render, layout, protocol: { ...protocol, DOTS_PER_MM: dpm } };
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+
+async function main() {
+  await fontReady('marker'); await fontReady('caveat'); await document.fonts.ready;
+  const base = { ...DEFAULTS, tearGapMm: g, model };
+  const jobs = [];
+  const add = (name, canvas, feedDots) => {
+    const { raster, height } = render.canvasToRaster(canvas, M.rowBytes);
+    const plan = protocol.buildJobPlan('peripage', raster, M.rowBytes, height, { concentration: 1, feedDots, stripeRows: 48 });
+    jobs.push({ name, height, feedDots, rowBytes: M.rowBytes, dpm, raster: b64(raster), full: b64(plan.toBytes()) });
+  };
+  if (set === 'cal') {
+    add('calibration', render.renderCalibration(M.width, { dotsPerMm: dpm }), layout.CALIBRATION.feedDots);
+  } else {
+    const cases = set === 'drop'
+      ? [['drop 8888 fixed 11cm', '8888', { dynamicLength: false }]]
+      : [
+          ['7 dynamic fill', '7', {}],
+          ['7 fixed 11cm fill', '7', { dynamicLength: false }],
+          ['1234 fixed 11cm fill', '1234', { dynamicLength: false }],
+          ['LOVE upright dynamic', 'LOVE', { orientation: 'upright' }],
+        ];
+    for (const [name, text, over] of cases) {
+      const slip = composeSlip({ kind: 'text', text }, { ...base, ...over }, engine);
+      add(name, slip.print, slip.feedDots);
+    }
+  }
+  document.getElementById('out').textContent = 'JOBS:' + JSON.stringify(jobs) + ':END';
+}
+main().catch((e) => { document.getElementById('out').textContent = 'ERROR:' + e.stack; });
+</script>

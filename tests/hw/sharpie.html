@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><title>sharpie hw samples</title>
+<style>
+@font-face{font-family:"Permanent Marker";src:url(../../fonts/PermanentMarker.ttf)}
+</style>
+<pre id="out">pending</pre>
+<script type="module">
+// Sharpie samples for the A6+ (576 px, 12 dpm, rows at 1/6 mm -> yScale 0.5),
+// rendered with the real engine (render.js / layout.js / protocol.js).
+import * as R from '../../src/render.js';
+import * as L from '../../src/core/layout.js';
+import * as P from '../../src/protocol.js';
+const W = 576, RB = 72, DPM = 12, G = 8 * DPM, YS = 0.5;
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const css = [];
+for (const f of R.FONT_CATALOG) if (f.file) css.push(`@font-face{font-family:${f.cssFamily};src:url(../../${f.file});font-weight:${f.faceWeight ?? f.weight}}`);
+document.head.insertAdjacentHTML('beforeend', `<style>${css.join('')}</style>`);
+const cases = [['7', 'kalam'], ['1234', 'marker'], ['LOVE', 'gloria']];
+async function main() {
+  for (const [, k] of cases) { const f = R.fontByKey(k); await document.fonts.load(`${f.weight} 64px ${f.family}`); }
+  await document.fonts.ready;
+  const jobs = [];
+  for (const [text, k] of cases) {
+    const f = R.fontByKey(k);
+    let c = R.renderText(text, W, { orientation: 'fill', font: f.family, fontWeight: f.weight, style: 'sharpie', sizePct: f.recommendedSizePct, paddingPct: 0, trim: true });
+    c = R.centerInk(c);
+    const m = L.computePageMargins({ contentLenPx: c.height, pageLenPx: 0, padPct: 18, tearGapDots: G, minSlipLenPx: 0 });
+    const { raster, height } = R.canvasToRaster(R.composeSlip(c, m), RB, 128, { yScale: YS });
+    const plan = P.buildJobPlan('peripage', raster, RB, height, { concentration: 1, feedDots: m.feedDots, stripeRows: 48 });
+    jobs.push({ name: `${text} ${k}`, height, feedDots: m.feedDots, rowBytes: RB, raster: b64(raster), full: b64(plan.toBytes()) });
+  }
+  document.getElementById('out').textContent = 'JOBS:' + JSON.stringify(jobs) + ':END';
+}
+main().catch((e) => { document.getElementById('out').textContent = 'ERROR:' + e.stack; });
+</script>
