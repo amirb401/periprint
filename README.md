@@ -1,87 +1,85 @@
 # PeriPrint
 
-A dead-simple web app to print **text** and **drawings** to a PeriPage thermal
-printer over Bluetooth — built for a mentalist "prediction" routine where the
-assistant types a number and the printer outputs it instantly.
+A stage-ready web app that prints a mentalist's **prediction** on a pocket
+thermal printer (PeriPage A6 / A6+, Phomemo T02) over Bluetooth, so it looks
+**hand-written with a Sharpie**, or in the performer's **own handwriting**.
 
-No native app. It runs in **Chrome/Edge on Android** (or desktop) using the
-**Web Bluetooth API**, connecting directly to the printer over BLE. Installable
-as a PWA and works **offline** at a venue.
+No native app: it runs in Chrome/Edge on Android (or desktop) using Web
+Bluetooth, installs as a PWA and works offline at the venue. An iPhone can be a
+**Remote** that sends predictions over the internet to the phone in the
+performer's pocket (Relay mode).
 
-## How it works
+## What makes it stage-safe
+- **Self-healing connection.** The transport reconnects forever after a drop
+  (back-off, visibility and advertisement triggers), checks the link every
+  second, and pings the printer when idle, so the status is never "connected"
+  over a dead link. Printer auto-power-off is disabled on connect.
+- **Jobs are never lost.** Every print goes into a persisted queue (IndexedDB).
+  A link drop, page reload or killed tab resumes automatically.
+  - *Link dropped, printer stayed on:* resume the interrupted band (zero-fill +
+    slack, re-send from the first un-acked row). Verified seamless on hardware.
+  - *Printer rebooted:* feed out the damaged slip and reprint the whole
+    prediction (resuming after a power cycle overlaps ink, because the paper
+    slides back).
+- **Stays alive in the background** as far as the web allows: Screen Wake
+  Lock, Web Locks (opts out of tab freezing), optional silent-audio keep-alive.
+- **Truthful UI:** a paused job reads "Holding, resumes automatically", with a
+  haptic pattern for sent / printed / link lost / link back.
 
-- **Text** is auto-scaled to fill the page width, or **Draw** with a finger.
-- The rendered image is converted to a 1-bit raster and sent as ESC/POS
-  `GS v 0` raster data — protocol bytes ported from
-  [`bitrate16/peripage-python`](https://github.com/bitrate16/peripage-python).
-- Talks to the printer's BLE "Transparent UART" characteristic
-  (`49535343-8841-…`), with the native `FF00/FF02` service as a fallback.
+## Looks hand-written
+- **Sharpie style:** felt-tip stroke, natural per-glyph variation (tilt, size,
+  baseline), repeated characters never identical, about 58% of the paper width.
+  Fonts: Gloria Hallelujah (default), Kalam, Gochi Hand, Permanent Marker,
+  Caveat, Block. Size and pen thickness sliders.
+- **My handwriting:** record each character 3× with a finger in Setup; slips
+  are composed from your own glyphs, picking a different sample each time.
+  Export/import JSON to move between phones.
+- **Exact centring** on the *torn* slip: true ink-box centring plus paper-path
+  compensation for the head-to-tear-bar gap (calibration wizard).
+- **True proportions per printer:** the model is auto-detected from firmware.
+  The 304 dpi A6+ prints raster rows at double height, so rows are resampled
+  (×0.5); a proportions calibration slip handles unknown units.
 
-## Files
+## Screens
+Stage (status, Text / Number pad / Draw / Card, slip preview, queue, big Send),
+pre-show **Check** list, and **Setup** (printer, paper & layout with tear-gap and
+proportion calibration, look, my handwriting, relay pairing by QR/link,
+reliability, advanced, diagnostics log). Screenshots are in `docs/screenshots/`.
+`?mock` or `?mock=flaky` runs the whole UI against a simulated printer.
 
-| File | Role |
-|------|------|
-| `index.html` / `styles.css` | UI (Print + Setup/Test tabs, status pill) |
-| `src/render.js` | text auto-fit, draw → 1-bit raster packing, test pattern |
-| `src/protocol.js` | PeriPage command/raster encoder + model specs |
-| `src/transport/webBluetooth.js` | BLE connect, chunked writes, notify, queries |
-| `src/app.js` | wiring, state, preview, progress |
-| `manifest.webmanifest` / `sw.js` / `icon.svg` | PWA install + offline |
+## Layout
+| Path | Role |
+|---|---|
+| `src/transport/webBluetooth.js` | self-healing BLE transport (`mock.js` = simulator) |
+| `src/core/printQueue.js` / `store.js` / `keepAlive.js` | persisted resumable queue, IndexedDB store, keep-alive |
+| `src/protocol.js` | PeriPage / Phomemo encoders, model metadata, firmware parsing |
+| `src/render.js`, `src/handwriting.js`, `src/core/layout.js` | Sharpie text, handwriting engine, centring, margins, calibration slips |
+| `src/relay/client.js`, `worker/` | Relay client + Cloudflare Worker / Durable Object rooms |
+| `src/ui/*`, `src/app.js`, `index.html`, `styles.css`, `sw.js` | app shell and screens |
+| `tests/*.test.mjs` | Node tests (`node --test tests/*.test.mjs`) |
+| `tests/render-harness.html` | browser centring/render harness |
+| `tests/hw/` | native BLE rig (Python `bleak`) to print and fault-inject on real hardware |
+| `docs/ARCHITECTURE.md` | module contract |
 
-## Run it
-
-Web Bluetooth requires a **secure context** (HTTPS, or `localhost`).
-
-**Desktop Chrome (quick check):**
+## Run
 ```sh
-npm run serve        # http://localhost:8000  (localhost counts as secure)
+npm run serve          # http://localhost:8000 (localhost counts as secure)
+npm run serve:https    # phone over Wi-Fi with the self-signed dev cert
+npx wrangler dev --local   # site + relay on http://localhost:8787
 ```
+Deploying, relay details and the dev environment are covered in [`DEPLOY.md`](./DEPLOY.md).
 
-**On the Android phone (the real target):** it must be served over **HTTPS** —
-either the deployed site, or the local Wi-Fi HTTPS server:
-```sh
-npm run serve:https  # https://<LAN-IP>:8443  (accept the self-signed cert once)
-```
-
-**Production hosting & the push-to-deploy workflow** are documented in
-[`DEPLOY.md`](./DEPLOY.md). In short: the repo is connected to a static host
-(Cloudflare Pages / Netlify), so `git push` auto-deploys; reload the phone to
-get the update. Open the HTTPS URL in **Chrome on Android** and tap **Add to
-Home screen** to install it as an app.
-
-> Alternatively, for local testing: connect the phone via USB, enable Chrome
-> `chrome://inspect` port-forwarding to `localhost:8000` — forwarded localhost
-> counts as secure, so Web Bluetooth works without deploying.
-
-## Using it in the show
-
-1. **Setup tab** (once): pick your printer **model** (sets print width),
-   darkness, and paper feed.
-2. **Connect** — tap once; pick `PERIPAGE_…` in the chooser. Status pill turns
-   green. (Later prints reconnect without re-choosing.)
-3. **Print tab** — type the prediction (or draw), check the live preview, hit
-   **Send to printer**. The pill shows `Sending… %` → `Sent ✓`.
-
-### Sharing with colleagues / checking their printer
-The **Setup & Test** tab has **Detect printer info** (name, firmware, serial,
-battery) and **Print test page** so a colleague can confirm their printer is
-compatible and on the right width before a show. If their printer doesn't show
-up by name, **Troubleshooting → Scan all Bluetooth devices** lets them pick it
-manually.
+## Hardware notes (measured)
+- BLE writes are capped at **20 bytes** even when the OS MTU is larger.
+  Without-response writes at 8 ms pacing ≈ 1 KB/s and print cleanly.
+- PeriPage A6+ (`V1.12_304dpi`): 576 dots, 12 dots/mm across, **raster rows
+  1/6 mm**, ESC J feed units 1/12 mm. Replies to `10ff…` queries arrive on
+  notify `0xff01`. Stray `0x00` bytes between blocks print nothing.
+- Tear gap on the A6+ ≈ 8 mm.
 
 ## Fonts
+Bundled in `fonts/`: Permanent Marker (Apache 2.0); Caveat, Kalam, Gloria
+Hallelujah, Gochi Hand (SIL OFL 1.1, licence files alongside).
 
-Bundled in `fonts/` so the app prints handwritten text offline:
-- **Permanent Marker** (Apache License 2.0) — bold marker style, prints best.
-- **Caveat** (SIL Open Font License 1.1) — casual script.
-
-The **Faded ink** option (Setup tab) fakes aged/written-earlier ink by randomly
-dropping a fraction of the 1-bit dots and eroding stroke edges — the effect is
-deterministic, so the on-screen preview matches the print exactly.
-
-## Notes / limits
-- Web Bluetooth is **not** available in any iOS browser yet (Android/desktop
-  only). The transport is isolated in `src/transport/` so an iOS path (e.g. a
-  Capacitor wrapper) could be added later without touching render/protocol.
-- The "Sent ✓" status confirms all bytes were delivered to the printer; the
-  device has no command to report physical print completion.
+## Credits
+Protocol bytes ported from [`bitrate16/peripage-python`](https://github.com/bitrate16/peripage-python) (GPLv3).
