@@ -15,3 +15,11 @@ Thumbs.db
 
 # Personal reference screenshot (nRF Connect GATT dump), not part of the app
 Phomemo.jpg
+
+# Casing CAD: generated output is rebuilt by casing/src/build_*.py.
+# Only the final Concept B print files + fit-test kit are versioned.
+__pycache__/
+casing/out/a_pebble/
+casing/out/c_feeder/
+casing/out/b_slab/*.stl
+casing/out/b_slab/*.step

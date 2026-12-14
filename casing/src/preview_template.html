@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PeriPrint enclosure concepts</title>
+<style>
+:root{
+  --bg:#f4f2ee; --panel:#ffffff; --ink:#1c1d1f; --muted:#6b6e73; --line:#e3e0da;
+  --accent:#b7462f; --chip:#efece6; --stage-top:#fbfaf8; --stage-bot:#e9e6e0;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121315; --panel:#1b1d20; --ink:#ecebe8; --muted:#9a9ea4; --line:#2b2e33;
+    --accent:#e0775f; --chip:#24272b; --stage-top:#1e2024; --stage-bot:#0f1012;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121315; --panel:#1b1d20; --ink:#ecebe8; --muted:#9a9ea4; --line:#2b2e33;
+  --accent:#e0775f; --chip:#24272b; --stage-top:#1e2024; --stage-bot:#0f1012;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100vh}
+.stage{position:relative;background:linear-gradient(var(--stage-top),var(--stage-bot));min-height:0}
+#view{position:absolute;inset:0}
+.brand{position:absolute;top:18px;left:22px;font-weight:600;letter-spacing:.02em}
+.brand small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.toggles{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;gap:6px;
+  background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+.toggles button{border:0;background:transparent;color:var(--ink);padding:8px 14px;border-radius:999px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.toggles button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+.theme{position:absolute;top:14px;right:16px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  border-radius:999px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:22px 22px 40px}
+.tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:20px}
+.tabs button{border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:12px;padding:10px 6px;
+  font:inherit;cursor:pointer;text-align:left}
+.tabs button b{display:block;font-size:14px}
+.tabs button span{font-size:11px;color:var(--muted)}
+.tabs button[aria-selected="true"]{border-color:var(--ink);background:var(--panel)}
+h2{margin:0 0 2px;font-size:26px;letter-spacing:-.01em}
+.tag{color:var(--accent);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.pitch{color:var(--ink);margin:12px 0 18px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:18px}
+.stat{background:var(--chip);border-radius:12px;padding:10px 12px}
+.stat .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.stat .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 0 6px}
+ul{margin:0;padding-left:18px}
+li{margin:3px 0}
+.parts{font-size:13px}
+.parts div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:6px 0}
+.parts .sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;vertical-align:middle}
+.note{font-size:12px;color:var(--muted);margin-top:18px}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr;grid-template-rows:58vh auto;height:auto}
+  aside{border-left:0;border-top:1px solid var(--line);padding:18px 16px 40px}
+  .toggles{bottom:12px;max-width:calc(100% - 32px);overflow-x:auto}
+  .toggles button{padding:7px 10px;font-size:12px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <div id="view"></div>
+    <div class="brand">PeriPrint<small>Pocket enclosure concepts · PeriPage A6</small></div>
+    <button class="theme" id="theme">Theme</button>
+    <div class="toggles">
+      <button id="tExplode" aria-pressed="false">Exploded</button>
+      <button id="tGhost" aria-pressed="true">Internals</button>
+      <button id="tPocket" aria-pressed="false">Pocket</button>
+      <button id="tSpin" aria-pressed="true">Spin</button>
+    </div>
+  </div>
+  <aside>
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="tag" id="tagline"></div>
+    <h2 id="title"></h2>
+    <p class="pitch" id="pitch"></p>
+    <div class="stats" id="stats"></div>
+    <h3>Strengths</h3><ul id="pros"></ul>
+    <h3>Trade-offs</h3><ul id="cons"></ul>
+    <h3>Printed parts</h3><div class="parts" id="parts"></div>
+    <p class="note">Dimensions come from the parametric model. Internals marked [GUESS] in params.py
+      still need caliper numbers (see TEARDOWN.md section 7). Mass is an estimate for PLA at 15 % infill
+      with ~0.9 mm solid skin.</p>
+  </aside>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const DATA = /*__DATA__*/null;
+const el = id => document.getElementById(id);
+const root = document.documentElement;
+
+// ---- theme ---------------------------------------------------------------
+el('theme').onclick = () => {
+  const dark = getComputedStyle(root).getPropertyValue('--bg').trim() === '#121315';
+  root.setAttribute('data-theme', dark ? 'light' : 'dark');
+  applySceneTheme();
+};
+
+// ---- three.js scene --------------------------------------------------------
+const view = el('view');
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.2;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 0.75));
+const key = new THREE.DirectionalLight(0xffffff, 0.75); key.position.set(150, 220, 180); scene.add(key);
+const rim = new THREE.DirectionalLight(0xffffff, 0.35); rim.position.set(-200, 80, -160); scene.add(rim);
+
+// model space is Z-up mm; rotate the world group so Z points up on screen
+const world = new THREE.Group(); world.rotation.x = -Math.PI / 2; scene.add(world);
+const loader = new THREE.STLLoader();
+const b64ToBuf = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
+
+const state = {idx:0, explode:false, ghost:true, pocket:false, t:0};
+const groups = DATA.concepts.map(c => {
+  const g = new THREE.Group(); g.visible = false; world.add(g);
+  c.parts.forEach(p => {
+    const geom = loader.parse(b64ToBuf(p.stl_b64)); geom.computeVertexNormals();
+    const ghost = p.kind === 'ghost';
+    const mat = new THREE.MeshStandardMaterial({
+      color:new THREE.Color(p.color), roughness: ghost ? 0.6 : 0.55, metalness: p.name === 'tear_bar' ? 0.5 : 0.0,
+      transparent: ghost, opacity: ghost ? 0.42 : 1, depthWrite: !ghost});
+    const m = new THREE.Mesh(geom, mat);
+    m.userData = {kind:p.kind, explode:new THREE.Vector3(...p.explode)};
+    g.add(m);
+  });
+  // translucent pocket for scale: ~140 x 170 mm inside-jacket pocket, device resting at the bottom
+  const [W, T, H] = c.size_mm_WxTxH;
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(140, T + 6, 170),
+    new THREE.MeshStandardMaterial({color:0x5b6b84, transparent:true, opacity:0.12, depthWrite:false}));
+  pocket.position.set(0, T / 2, 85 - 1); pocket.userData.kind = 'pocket';
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(pocket.geometry),
+    new THREE.LineBasicMaterial({color:0x5b6b84, transparent:true, opacity:0.5}));
+  pocket.add(edges); g.add(pocket);
+  g.userData.center = new THREE.Vector3(0, T / 2, H / 2);
+  return g;
+});
+
+function applySceneTheme(){ /* stage gradient is CSS; nothing to swap in-scene */ }
+
+function frame(){
+  const c = DATA.concepts[state.idx];
+  const [W, T, H] = c.size_mm_WxTxH;
+  const span = state.pocket ? 200 : Math.max(W, T, H) * (state.explode ? 1.9 : 1.35);
+  controls.target.set(0, (state.pocket ? 85 : H / 2), 0);
+  const fit = span / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (camera.aspect < 1 ? 1.5 / camera.aspect : 1.25);
+  const dir = new THREE.Vector3(1.0, 0.62, 1.25).normalize();
+  camera.position.copy(dir.multiplyScalar(fit)).add(controls.target);
+  controls.update();
+}
+
+function select(i){
+  state.idx = i;
+  groups.forEach((g, k) => g.visible = k === i);
+  const c = DATA.concepts[i];
+  [...el('tabs').children].forEach((b, k) => b.setAttribute('aria-selected', k === i));
+  el('tagline').textContent = c.tagline;
+  el('title').textContent = `${c.key} · ${c.title}`;
+  el('pitch').textContent = c.pitch;
+  const [W, T, H] = c.size_mm_WxTxH;
+  const stats = c.stats || [['W × T × H', `${W.toFixed(0)} × ${T.toFixed(0)} × ${H.toFixed(0)} mm`],
+    ['Thickness', `${T.toFixed(1)} mm`], ['Printed mass', `≈ ${Math.round(c.mass_g_pla15)} g ${c.material || 'PLA'}`],
+    ['Build risk', c.risk]];
+  el('stats').innerHTML = stats.map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  el('pros').innerHTML = c.pros.map(s => `<li>${s}</li>`).join('');
+  el('cons').innerHTML = c.cons.map(s => `<li>${s}</li>`).join('');
+  el('parts').innerHTML = c.parts.filter(p => p.kind === 'print').map(p =>
+    `<div><span><span class="sw" style="background:${p.color}"></span>${p.name.replace('_', ' ')}</span><span>${p.mass_g_pla15} g</span></div>`).join('') +
+    `<div><span>Surgery</span><span style="text-align:right">${c.surgery}</span></div>`;
+  applyVisibility(); frame();
+}
+
+function applyVisibility(){
+  groups[state.idx].children.forEach(m => {
+    if (m.userData.kind === 'ghost') m.visible = state.ghost;
+    if (m.userData.kind === 'pocket') m.visible = state.pocket;
+  });
+}
+
+DATA.concepts.forEach((c, i) => {
+  const b = document.createElement('button');
+  b.setAttribute('role', 'tab');
+  b.innerHTML = `<b>${c.key} · ${c.title}</b><span>${c.tab_sub || c.size_mm_WxTxH[1].toFixed(0) + ' mm thick'}</span>`;
+  b.onclick = () => select(i);
+  el('tabs').appendChild(b);
+});
+
+function bindToggle(id, keyName, after){
+  el(id).onclick = () => { state[keyName] = !state[keyName]; el(id).setAttribute('aria-pressed', state[keyName]); after && after(); };
+}
+bindToggle('tExplode', 'explode', frame);
+bindToggle('tGhost', 'ghost', applyVisibility);
+bindToggle('tPocket', 'pocket', () => { applyVisibility(); frame(); });
+el('tSpin').onclick = () => { controls.autoRotate = !controls.autoRotate; el('tSpin').setAttribute('aria-pressed', controls.autoRotate); };
+
+function resize(){
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+function tick(){
+  const target = state.explode ? 1 : 0;
+  state.t += (target - state.t) * 0.12;
+  groups[state.idx].children.forEach(m => {
+    if (m.userData.explode) m.position.copy(m.userData.explode).multiplyScalar(state.t);
+  });
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+resize(); select(0); tick();
+</script>
+</body>
+</html>

@@ -1,0 +1,346 @@
+{
+  "profile": "PETG / Bambu P1S 0.4",
+  "params": {
+    "clr": 0.35,
+    "fit_slide": 0.25,
+    "fit_seam": 0.4,
+    "fit_pin": 0.2,
+    "knuckle_clr": 0.45,
+    "knuckle_gap": 0.5,
+    "usb": "micro",
+    "tear": "printed",
+    "tear_pitch": 2.0,
+    "tear_tooth_h": 1.2,
+    "wall": 1.8,
+    "wall_face": 2.4,
+    "bed_chamfer": 2.0
+  },
+  "parts": [
+    {
+      "name": "body",
+      "file": "b_slab/final/B_body.stl",
+      "extent": [
+        80.3,
+        96.9,
+        16.1
+      ],
+      "grams": 29.7,
+      "watertight": true,
+      "orient": "Outer face down (Y=0 on the bed). No supports."
+    },
+    {
+      "name": "back_cover",
+      "file": "b_slab/final/B_back_cover.stl",
+      "extent": [
+        80.3,
+        50.6,
+        13.4
+      ],
+      "grams": 15.2,
+      "watertight": true,
+      "orient": "Chest face down. No supports."
+    },
+    {
+      "name": "roll_door",
+      "file": "b_slab/final/B_roll_door.stl",
+      "extent": [
+        80.3,
+        52.1,
+        12.2
+      ],
+      "grams": 17.7,
+      "watertight": true,
+      "orient": "Chest face down. No supports."
+    },
+    {
+      "name": "tear_bar",
+      "file": "b_slab/final/B_tear_bar.stl",
+      "extent": [
+        60.0,
+        4.5,
+        1.2
+      ],
+      "grams": 0.4,
+      "watertight": true,
+      "orient": "Flat, teeth in-plane, 0.12 mm layers."
+    },
+    {
+      "name": "button_plunger",
+      "file": "b_slab/final/B_button_plunger.stl",
+      "extent": [
+        7.7,
+        7.7,
+        3.5
+      ],
+      "grams": 0.1,
+      "watertight": true,
+      "orient": "Head down."
+    },
+    {
+      "name": "body (USB-C variant)",
+      "file": "b_slab/final/variants/B_body_USBC.stl",
+      "extent": [
+        80.3,
+        96.9,
+        16.1
+      ],
+      "grams": 29.7,
+      "watertight": true,
+      "orient": "Outer face down"
+    },
+    {
+      "name": "tear carrier (steel-strip variant)",
+      "file": "b_slab/final/variants/B_tear_carrier_STEEL.stl",
+      "extent": [
+        60.5,
+        3.7,
+        1.2
+      ],
+      "grams": 0.2,
+      "watertight": true,
+      "orient": "Flat, pocket up"
+    },
+    {
+      "name": "fit a1_core_bay",
+      "file": "b_slab/fit_test/B_fit_a1_core_bay.stl",
+      "extent": [
+        44.4,
+        29.8,
+        16.1
+      ],
+      "grams": 2.8,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit a2_door_hinge",
+      "file": "b_slab/fit_test/B_fit_a2_door_hinge.stl",
+      "extent": [
+        30.0,
+        18.0,
+        12.2
+      ],
+      "grams": 1.3,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit a3_back_knuckle",
+      "file": "b_slab/fit_test/B_fit_a3_back_knuckle.stl",
+      "extent": [
+        27.6,
+        16.0,
+        13.4
+      ],
+      "grams": 1.4,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit a4_door_nip",
+      "file": "b_slab/fit_test/B_fit_a4_door_nip.stl",
+      "extent": [
+        30.0,
+        14.1,
+        12.2
+      ],
+      "grams": 1.8,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit b1_cradle",
+      "file": "b_slab/fit_test/B_fit_b1_cradle.stl",
+      "extent": [
+        80.3,
+        17.4,
+        15.4
+      ],
+      "grams": 3.5,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit b2_top_edge",
+      "file": "b_slab/fit_test/B_fit_b2_top_edge.stl",
+      "extent": [
+        78.2,
+        19.2,
+        2.6
+      ],
+      "grams": 2.4,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit b3_door_top",
+      "file": "b_slab/fit_test/B_fit_b3_door_top.stl",
+      "extent": [
+        78.2,
+        15.3,
+        2.6
+      ],
+      "grams": 2.3,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit b4_tear_plate",
+      "file": "b_slab/fit_test/B_fit_b4_tear_plate.stl",
+      "extent": [
+        60.0,
+        4.5,
+        1.2
+      ],
+      "grams": 0.4,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit c1_board_bay",
+      "file": "b_slab/fit_test/B_fit_c1_board_bay.stl",
+      "extent": [
+        42.0,
+        51.4,
+        16.1
+      ],
+      "grams": 4.8,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit c2_cover",
+      "file": "b_slab/fit_test/B_fit_c2_cover.stl",
+      "extent": [
+        34.8,
+        33.1,
+        12.2
+      ],
+      "grams": 3.1,
+      "watertight": true,
+      "orient": "as exported"
+    },
+    {
+      "name": "fit c3_plunger",
+      "file": "b_slab/fit_test/B_fit_c3_plunger.stl",
+      "extent": [
+        7.7,
+        7.7,
+        3.5
+      ],
+      "grams": 0.1,
+      "watertight": true,
+      "orient": "as exported"
+    }
+  ],
+  "plates": [
+    {
+      "name": "B plate 1 - shell (micro-USB)",
+      "file": "b_slab/final/B_plate1_shell_microUSB.3mf",
+      "objects": [
+        "body",
+        "roll_door",
+        "back_cover"
+      ],
+      "grams": 62.6,
+      "meters": 20.5,
+      "height_mm": 16.1,
+      "layers": 81,
+      "layer_h": 0.2,
+      "print_min": 121,
+      "warmup_min": 5.0,
+      "watertight": true
+    },
+    {
+      "name": "B plate 2 - small parts (0.12 mm layers)",
+      "file": "b_slab/final/B_plate2_small_parts.3mf",
+      "objects": [
+        "button_plunger",
+        "button_plunger_spare",
+        "tear_bar",
+        "tear_bar_spare"
+      ],
+      "grams": 0.9,
+      "meters": 0.29,
+      "height_mm": 3.5,
+      "layers": 30,
+      "layer_h": 0.12,
+      "print_min": 3,
+      "warmup_min": 5.0,
+      "watertight": true
+    },
+    {
+      "name": "B plate 1 - shell (USB-C variant)",
+      "file": "b_slab/final/variants/B_plate1_shell_USBC.3mf",
+      "objects": [
+        "body_usbc",
+        "roll_door",
+        "back_cover"
+      ],
+      "grams": 62.6,
+      "meters": 20.49,
+      "height_mm": 16.1,
+      "layers": 81,
+      "layer_h": 0.2,
+      "print_min": 121,
+      "warmup_min": 5.0,
+      "watertight": true
+    },
+    {
+      "name": "Fit test a - Core bay + hinge",
+      "checks": "Core bay depth 14.5 mm (front wall to nip) x height 22.7 mm; motor pocket; hinge pin hole 2.15 mm for 1.75 filament; knuckle clearance 0.45/0.50 mm.",
+      "file": "b_slab/fit_test/B_fit_a_core.3mf",
+      "objects": [
+        "a1_core_bay",
+        "a2_door_hinge",
+        "a3_back_knuckle",
+        "a4_door_nip"
+      ],
+      "grams": 7.3,
+      "meters": 2.4,
+      "height_mm": 16.1,
+      "layers": 81,
+      "layer_h": 0.2,
+      "print_min": 17,
+      "warmup_min": 5.0,
+      "watertight": true
+    },
+    {
+      "name": "Fit test b - Roll cradle + exit slot + tear",
+      "checks": "Roll bay 24.0 mm dia x 59.5 mm between end walls (22 mm roll); exit slot 2.6 mm; tear recess press fit; tear test on real paper.",
+      "file": "b_slab/fit_test/B_fit_b_roll.3mf",
+      "objects": [
+        "b2_top_edge",
+        "b1_cradle",
+        "b3_door_top",
+        "b4_tear_plate"
+      ],
+      "grams": 8.6,
+      "meters": 2.81,
+      "height_mm": 15.5,
+      "layers": 78,
+      "layer_h": 0.2,
+      "print_min": 19,
+      "warmup_min": 5.0,
+      "watertight": true
+    },
+    {
+      "name": "Fit test c - Board / battery bay",
+      "checks": "Board bay height 39.7 mm (board 39.0 + 2x0.35); stack depth 14.5 mm (body) + 10.0 mm (cover); uUSB opening 8.6x3.6 at Y 6.3 / Z 26.6; button + LED position; M2 insert.",
+      "file": "b_slab/fit_test/B_fit_c_board.3mf",
+      "objects": [
+        "c1_board_bay",
+        "c2_cover",
+        "c3_plunger"
+      ],
+      "grams": 8.0,
+      "meters": 2.6,
+      "height_mm": 16.1,
+      "layers": 81,
+      "layer_h": 0.2,
+      "print_min": 18,
+      "warmup_min": 5.0,
+      "watertight": true
+    }
+  ]
+}
