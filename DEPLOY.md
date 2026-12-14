@@ -82,3 +82,83 @@ npm run serve:https   # https://<LAN-IP>:8443  (for testing on the phone over Wi
 
 `serve-https.mjs` uses the self-signed cert in `.devcert/` (kept out of git).
 The cert is bound to a specific LAN IP — if your Wi-Fi IP changes, regenerate it.
+
+---
+
+## Relay (remote phone → printing phone)
+
+Relay lets a remote phone (Android **or iPhone Safari**, which has no Web
+Bluetooth) send a prediction over the internet to the phone that is paired
+with the printer. It is served by the **same Cloudflare Worker** as the site.
+
+### How it's wired
+- `wrangler.jsonc` sets `main: "worker/index.js"` and
+  `assets.run_worker_first: ["/relay/*"]`. Only `/relay/*` requests run the
+  script. Every other request (the whole static site) is still served directly
+  by the assets layer, exactly as before: same speed, and it doesn't count
+  toward Worker requests.
+- `GET /relay/ping` → `ok` (health check). `GET /relay/<room>?role=printer|sender`
+  (WebSocket upgrade) → Durable Object **`RelayRoom`**, one per room.
+- The DO uses the **WebSocket Hibernation API** (idle rooms are evicted from
+  memory and cost nothing; heartbeat pings are answered by the runtime via
+  `setWebSocketAutoResponse` without waking it) and **SQLite-backed storage**
+  (migration `new_sqlite_classes`). That is the DO type available on the
+  **Workers Free plan**, so nothing needs to be enabled or paid for.
+- `.assetsignore` excludes `worker/`, `tests/`, `docs/`, `casing/` so the Worker
+  source isn't also published as a public file.
+
+### Deploying
+Nothing changes in the workflow: `git push` → Cloudflare runs `npx wrangler deploy`,
+which now uploads the script, the assets and the DO migration together. The first
+deploy after this change creates the `RelayRoom` Durable Object class
+automatically. No dashboard steps are needed: no KV, no secrets, no plan upgrade.
+Manual equivalents:
+
+```sh
+npx wrangler deploy             # prod  (periprint)
+npx wrangler deploy --env dev   # test  (periprint-dev, its own rooms/URL)
+```
+
+If the git build ever fails on the migration, check the Worker's
+**Settings → Build** in the dashboard: the deploy command must stay
+`npx wrangler deploy` (not `wrangler versions upload`; a gradual/versioned
+upload can't apply DO migrations).
+
+Never edit or delete the existing `v1` migration. If the DO class changes,
+append a new tag.
+
+Free-plan budget: ~100k Worker requests/day, plus the Free Durable Object
+allowance. Each WebSocket connect is 1 request, incoming WS messages count toward
+DO requests at 20:1, and heartbeat pings answered by auto-response don't wake the
+DO at all. A show uses a tiny fraction of this.
+
+### Local testing
+```sh
+npx wrangler dev --local        # http://localhost:8787 — site + relay
+node --test tests/              # client unit tests (fake WebSocket)
+```
+`wrangler dev` watches the whole repo (assets dir is `.`), so **any file save
+reloads it and drops every relay socket** (clients see close 1006 and reconnect).
+That's expected in dev. When testing long-lived connections, don't edit files
+while it runs, or run it from a copy of `worker/ wrangler.jsonc .assetsignore index.html`.
+`npm run serve` / `serve:https` have **no relay**. Point the client's `baseUrl` at
+a `wrangler dev` or deployed origin when testing relay from those.
+
+### Protocol summary (JSON text frames)
+| Direction | Message |
+|---|---|
+| client → | `{"type":"hello","role","clientId","secret","lastSeen"?}`: must be first. The first hello ever **claims the room** (stores a SHA-256 of room+secret); later hellos must match or are closed with **4001**. |
+| → client | `{"type":"welcome","role","peers","pending":[…],"done"?:[…],"now","limits"}`. Printer: `pending` = every unfinished job **with content**, in order. Sender: `pending` = `[{id,status,…}]`, `done` = recent final statuses newer than `lastSeen`. |
+| sender → | `{"type":"job","id","content":{kind:'text',text}|{kind:'image',png},"sentAt"}` |
+| → senders | `{"type":"queued","id","status"}`: job stored durably. A re-sent known id gets `queued` again, or its final `ack` if finished. Nothing is queued twice. |
+| → printers | `{"type":"job","id","content","sentAt","queuedAt"}` |
+| printer → | `{"type":"ack","id","status":"received"|"printing"|"printed"|"failed","reason"?}` |
+| → senders | `{"type":"ack","id","status","reason"?,"at"}`. The server itself emits `failed` with reason `expired` (never received after 30 min, or received but unfinished after 2 h), `too_large` (> 256 KB), `queue_full` (> 30 pending), `bad_content`. |
+| → all | `{"type":"presence","peers":{"printer":bool,"printers":n,"sender":n}}` whenever peers change |
+| both | `{"type":"ping"}` → `{"type":"pong"}` (exact strings, runtime auto-response) |
+| → client | `{"type":"error","code",…}`: `rate_limited` (> 20 jobs / 10 s, with `retryMs`), `hello_required`, `not_sender`, … |
+
+Close codes: 4001 bad secret (don't retry), 4002 bad/missing hello, 4003 replaced
+by the same client's newer socket, 4004 stale (no ping/message for 50 s).
+Pairing link: `https://<host>/#relay=<room>.<secret>[&role=sender]`
+(see `makePairingLink` / `parsePairingLink` in `src/relay/client.js`).

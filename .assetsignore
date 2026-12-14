@@ -28,6 +28,14 @@ bun.lockb
 *.jpg
 serve-https.mjs
 
+# Server-side & dev-only code. worker/ is the Relay Worker script (bundled and
+# uploaded as the Worker by wrangler — it must never also be served as a public
+# asset). tests/, docs/ and casing/ (printer-case CAD files) aren't part of the site.
+worker/
+tests/
+docs/
+casing/
+
 # Defence-in-depth: never publish anything that looks like a secret/credential,
 # even a new file the rules above don't name. `wrangler deploy` reads the whole
 # working tree, so this is the backstop that keeps keys/tokens off the live URL.

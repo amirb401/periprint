@@ -1,24 +1,42 @@
 {
-  // Cloudflare Workers "static assets" config for PeriPrint.
-  // This is a pure static site — no Worker script (no "main"), just assets.
-  // Committing this stops wrangler from auto-generating config interactively
-  // on every build. Files excluded from upload live in .assetsignore.
+  // Cloudflare Workers config for PeriPrint: static assets + a tiny Worker that
+  // only handles the Relay (/relay/*). Every other request is served directly
+  // by the assets layer (run_worker_first only matches /relay/*), so static
+  // page loads never invoke the script. Files excluded from the public asset
+  // upload live in .assetsignore (it MUST exclude worker/).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "periprint",
-  "compatibility_date": "2026-06-17",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "."
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/relay/*"]
   },
+  // One Durable Object per relay room (WebSocket Hibernation API).
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY_ROOM", "class_name": "RelayRoom" }]
+  },
+  // SQLite-backed Durable Objects are the only kind available on the Workers
+  // Free plan. Never edit/remove an applied migration; append new tags instead.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayRoom"] }],
   // Separate "dev" deploy target: a distinct Worker (periprint-dev) with its own
-  // *.workers.dev URL, so you can test changes there without touching the
-  // git-auto-deployed prod worker above. Deploy with: npm run deploy:dev
-  // (env config isn't inherited, so name + assets are repeated here).
+  // *.workers.dev URL (and its own relay rooms), so you can test changes there
+  // without touching the git-auto-deployed prod worker above. Deploy with:
+  // npm run deploy:dev. Env config isn't inherited for bindings, so name,
+  // assets and durable_objects are repeated here.
   "env": {
     "dev": {
       "name": "periprint-dev",
       "assets": {
-        "directory": "."
-      }
+        "directory": ".",
+        "binding": "ASSETS",
+        "run_worker_first": ["/relay/*"]
+      },
+      "durable_objects": {
+        "bindings": [{ "name": "RELAY_ROOM", "class_name": "RelayRoom" }]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayRoom"] }]
     }
   }
 }
