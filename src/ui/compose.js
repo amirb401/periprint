@@ -1,0 +1,202 @@
+// Content -> printable slip, using the engine's render + layout modules.
+// One function builds BOTH the preview and the raster, so the preview is
+// exactly what prints (effects are seeded from content + settings).
+//
+// content:
+//   { kind: 'text', text }
+//   { kind: 'card', rank, suit }          (rendered via render.renderSymbol if
+//                                          present, else as text "Q♥")
+//   { kind: 'image', canvas }             (finger drawing / relay PNG)
+// Returns null when there's nothing to print, else
+//   { label, preview: canvas (torn-slip view), print: canvas (raster source),
+//     feedDots, centred }
+
+import { fontById, strokeFor, fontReady as fontReadyById } from './fonts.js';
+import { glyphSet, renderHandwriting, missingChars } from './handwriting.js';
+
+export const SUITS = { S: '♠', H: '♥', D: '♦', C: '♣' };
+export const fontReady = (id) => fontReadyById(id);
+
+// Fallbacks while protocol.js MODELS lacks dpm/rowScale (it has them now).
+const DPM_FALLBACK = { 'A6+': 12 };
+const ROWSCALE_FALLBACK = { 'A6+': 0.5 };
+
+// Per-model geometry: print width, dots per mm across the head, and raster
+// rows per square pixel along the paper (user override wins).
+export function modelSpec(engine, s) {
+  const M = engine.protocol.MODELS;
+  const key = M[s.model] ? s.model : 'A6';
+  const m = M[key];
+  const dpm = m.dpm || DPM_FALLBACK[key] || engine.protocol.DOTS_PER_MM || 8;
+  const rowScale = Number(s.rowScale) > 0 ? Number(s.rowScale) : (m.rowScale || ROWSCALE_FALLBACK[key] || 1);
+  return { key, W: m.width, rowBytes: m.rowBytes, dpm, rowScale };
+}
+
+// Is handwriting going to be used for this content?
+export function usesHandwriting(content, s) {
+  return s.handwriting === 'mine' && !!glyphSet() && (content?.kind === 'text' || content?.kind === 'card');
+}
+export const handwritingGaps = (text) => missingChars(text, glyphSet());
+
+function hashStr(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+export const cardText = (c) => `${c.rank}${SUITS[c.suit] || c.suit}`;
+
+export function contentLabel(content) {
+  if (!content) return '';
+  if (content.kind === 'text') return content.text.replace(/\s+/g, ' ').trim();
+  if (content.kind === 'card') return cardText(content);
+  return 'Drawing';
+}
+
+export function isEmpty(content) {
+  if (!content) return true;
+  if (content.kind === 'text') return !content.text.trim();
+  if (content.kind === 'card') return !content.rank || !content.suit;
+  if (content.kind === 'image') return !content.canvas || content.blank;
+  return true;
+}
+
+export function printWidth(engine, s) {
+  const { W, rowBytes, dpm } = modelSpec(engine, s);
+  return { W, rowBytes, dpm };
+}
+
+export function composeSlip(content, s, engine) {
+  if (isEmpty(content)) return null;
+  const R = engine.render;
+  const L = engine.layout;
+  const { W, dpm: DPM } = modelSpec(engine, s);
+  const style = s.style === 'print' ? 'print' : 'sharpie';
+  const f = fontById(s.font);
+  const font = f.family;
+  const G = Math.round((s.tearGapMm || 0) * DPM);
+  const fixedDots = s.dynamicLength ? 0 : Math.round(s.fixedCm * 10 * DPM);
+  const padPct = Number(s.padPct) || 0;
+  const feedMin = Math.round((s.feedMm || 0) * DPM);
+  const modern = !!(R.centerInk && R.composeSlip && L?.computePageMargins);
+  const usable = fixedDots && L?.maxContentLenPx ? L.maxContentLenPx({ pageLenPx: fixedDots, padPct, tearGapDots: G }) : 0;
+
+  let c;
+  const label = contentLabel(content);
+  if (content.kind === 'image') {
+    c = modern ? R.centerInk(content.canvas, { fit: true, fitLenPx: usable }) : content.canvas;
+  } else {
+    let done = false;
+    if (content.kind === 'card' && R.renderSymbol) {
+      try {
+        c = R.renderSymbol({ kind: 'card', rank: content.rank, suit: content.suit }, W, {
+          orientation: s.orientation, font, fitLengthPx: usable, paddingPct: modern ? 0 : padPct, trim: true,
+        });
+        done = !!c;
+      } catch { done = false; }
+    }
+    const text = content.kind === 'card' ? cardText(content) : content.text.trim();
+    // Same seed for preview and print: derived from content + look settings.
+    const seed = hashStr(`${content.kind}|${text}|${s.font}|${style}|${s.handwriting}|${s.orientation}`);
+    const sizePct = Number(s.sizePct) || 58;
+    const strokePct = strokeFor(s);
+    const fit = modern
+      ? { orientation: s.orientation, fitLengthPx: usable, paddingPct: 0, trim: true }
+      : { orientation: s.orientation, fitLengthPx: fixedDots, paddingPct: padPct };
+    let hw = false;
+    if (!done && usesHandwriting(content, s)) {
+      try {
+        c = renderHandwriting(text, W, glyphSet(), { ...fit, sizePct, seed, strokePct, penMm: 1.2, dotsPerMm: DPM, roughness: 0.35 });
+        hw = true;
+        done = !!c;
+      } catch (e) { console.warn('handwriting failed', e); done = false; }
+    }
+    if (!done) c = R.renderText(text, W, { ...fit, font, fontWeight: f.weight, style, sizePct, seed, strokePct });
+    void hw; // pen thickness = strokePct (render), not applyWeight
+  }
+
+  // Faded ink / wobble: only for the clean Print style (Sharpie and
+  // handwriting already carry their own variation).
+  const fxOn = content.kind === 'image' || (s.style === 'print' && !usesHandwriting(content, s));
+  const sig = `${content.kind}|${label}|${s.font}|${s.style}|${s.orientation}|${s.textWeight}|${s.model}`;
+  if (fxOn && s.jitter && s.jitterPct > 0) c = R.applyJitter(c, s.jitterPct, hashStr(`${sig}|j${s.jitterPct}`));
+  if (fxOn && s.faint && s.faintPct > 0) c = R.applyFaint(c, s.faintPct, hashStr(`${sig}|f${s.faintPct}`));
+
+  if (modern) {
+    c = R.centerInk(c);
+    const m = L.computePageMargins({
+      contentLenPx: c.height, pageLenPx: fixedDots, padPct, tearGapDots: G, feedDots: feedMin,
+      minSlipLenPx: s.dynamicLength ? Math.round(s.pageMm * DPM) : 0,
+    });
+    return {
+      label,
+      preview: R.composeSlip(c, m, { preview: true }),
+      print: R.composeSlip(c, m),
+      feedDots: m.feedDots,
+      centred: m.centred !== false,
+    };
+  }
+  // Legacy pipeline (pre-layout.js render): pad and feed as v1 did.
+  if (s.dynamicLength) c = R.padToLength(c, s.pageMm * DPM);
+  else if (content.kind === 'image') c = R.padToLength(c, fixedDots);
+  return { label, preview: c, print: c, feedDots: Math.max(feedMin, G), centred: true };
+}
+
+// Does render.canvasToRaster take { yScale } yet? (Checked once.)
+let rasterTakesYScale = null;
+function supportsYScale(fn) {
+  if (rasterTakesYScale == null) { try { rasterTakesYScale = /yScale/.test(Function.prototype.toString.call(fn)); } catch { rasterTakesYScale = false; } }
+  return rasterTakesYScale;
+}
+// Resample along the paper only (square preview px -> printer rows).
+function scaleRows(canvas, k) {
+  const c = document.createElement('canvas');
+  c.width = canvas.width;
+  c.height = Math.max(1, Math.round(canvas.height * k));
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.drawImage(canvas, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Turn a source canvas into a queue job payload. The preview stays square-
+// pixel (true proportions); the raster gets the model's rows-per-px.
+export function toJob(slip, s, engine, meta = {}, { yScale } = {}) {
+  const spec = modelSpec(engine, s);
+  const rowBytes = spec.rowBytes;
+  const k = yScale ?? spec.rowScale;
+  const R = engine.render;
+  let out;
+  if (k === 1) out = R.canvasToRaster(slip.print, rowBytes);
+  else if (supportsYScale(R.canvasToRaster)) out = R.canvasToRaster(slip.print, rowBytes, 128, { yScale: k });
+  else out = R.canvasToRaster(scaleRows(slip.print, k), rowBytes);
+  const { raster, height } = out;
+  return {
+    label: slip.label,
+    raster, rowBytes, height,
+    type: s.printerType,
+    concentration: Number(s.concentration),
+    feedDots: slip.feedDots,
+    meta,
+  };
+}
+
+// A relay image (PNG data URL) -> canvas at print width.
+export function imageFromDataUrl(dataUrl, W) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = Math.max(1, Math.round(img.height * (W / img.width)));
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      resolve(c);
+    };
+    img.onerror = () => reject(new Error('bad image'));
+    img.src = dataUrl;
+  });
+}

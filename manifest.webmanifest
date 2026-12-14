@@ -1,14 +1,17 @@
 {
   "name": "PeriPrint",
   "short_name": "PeriPrint",
-  "description": "Print text and drawings to a PeriPage thermal printer over Bluetooth.",
+  "description": "Print a prediction to a hidden thermal printer over Bluetooth, or send one from a remote phone.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0e1116",
-  "theme_color": "#111418",
+  "background_color": "#15110e",
+  "theme_color": "#15110e",
+  "categories": ["utilities", "entertainment"],
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
   ]
 }

@@ -1,9 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-dim="false">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <meta name="theme-color" content="#111418" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#15110e" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="description" content="Print a prediction to a hidden thermal printer over Bluetooth." />
   <title>PeriPrint</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
@@ -11,203 +16,13 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">PeriPrint</div>
-    <div class="conn">
-      <span id="statusPill" class="pill pill--off">Disconnected</span>
-      <span id="batteryBadge" class="batt" hidden title="Printer battery">
-        <span class="batt__icon"><span id="batteryFill" class="batt__fill"></span></span>
-        <span id="batteryText">—</span>
-      </span>
-      <button id="connectBtn" class="btn btn--ghost">Connect</button>
+  <div id="app">
+    <div class="boot" aria-live="polite">
+      <span class="boot__slip" aria-hidden="true"></span>
+      <span class="boot__text">PeriPrint</span>
     </div>
-  </header>
-
-  <nav class="tabs">
-    <button class="tab tab--active" data-tab="print">Print</button>
-    <button class="tab" data-tab="setup">Setup &amp; Test</button>
-  </nav>
-
-  <!-- PRINT TAB -->
-  <section id="tab-print" class="panel panel--active">
-    <div class="seg">
-      <button class="seg__btn seg__btn--active" data-mode="text">Text</button>
-      <button class="seg__btn" data-mode="draw">Draw</button>
-    </div>
-
-    <!-- Kept high up (right under Text/Draw) so the on-screen keyboard, which
-         docks to the bottom of the screen, can't cover it while typing. -->
-    <button id="sendBtn" class="btn btn--primary btn--big" disabled>Send to printer</button>
-    <div class="progress"><div id="progressBar" class="progress__bar"></div></div>
-    <div id="printStatus" class="status"></div>
-
-    <div id="mode-text" class="mode mode--active">
-      <textarea id="textInput" placeholder="Type the prediction…" autocomplete="off" autocapitalize="characters"></textarea>
-      <div class="draw__controls">
-        <label>Thickness <input id="textWeight" type="range" min="-10" max="4" value="0" /></label>
-        <span id="textWeightVal" class="muted">Normal</span>
-      </div>
-    </div>
-
-    <div id="mode-draw" class="mode">
-      <canvas id="drawCanvas" class="draw"></canvas>
-      <div class="draw__controls">
-        <label>Brush <input id="brush" type="range" min="2" max="24" value="5" /></label>
-        <button id="clearDraw" class="btn btn--ghost btn--sm">Clear</button>
-      </div>
-    </div>
-
-    <div class="preview">
-      <div class="preview__label">Preview — exactly what prints</div>
-      <canvas id="preview" class="preview__canvas"></canvas>
-    </div>
-  </section>
-
-  <!-- SETUP TAB -->
-  <section id="tab-setup" class="panel">
-    <div class="field">
-      <label for="printerType">Printer type</label>
-      <select id="printerType">
-        <option value="peripage">PeriPage</option>
-        <option value="phomemoT02">Phomemo T02</option>
-      </select>
-      <p class="hint">Pick your printer. This sets how it's found over Bluetooth and how print data is encoded. Reconnect after changing.</p>
-    </div>
-
-    <div class="field">
-      <label for="orientation">Number size &amp; orientation</label>
-      <select id="orientation">
-        <option value="fill">Big — number turned sideways, fills the paper (recommended)</option>
-        <option value="upright">Upright — reads normally off the strip, smaller</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label for="fontSelect">Font</label>
-      <select id="fontSelect">
-        <option value="marker">Handwritten — marker (bold, prints best)</option>
-        <option value="caveat">Handwritten — casual script</option>
-        <option value="clean">Clean — block letters</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label for="faintOn" class="row">
-        <input id="faintOn" type="checkbox" />
-        Faded ink — looks written a while ago, not freshly printed
-      </label>
-    </div>
-    <div class="field">
-      <label for="faintPct">Fade amount <span id="faintPctVal" class="muted">5%</span></label>
-      <input id="faintPct" type="range" min="0" max="100" value="5" />
-    </div>
-
-    <div class="field">
-      <label for="jitterOn" class="row">
-        <input id="jitterOn" type="checkbox" />
-        Ink wobble — slight hand-drawn waver in the strokes
-      </label>
-    </div>
-    <div class="field">
-      <label for="jitterPct">Wobble amount <span id="jitterPctVal" class="muted">25%</span></label>
-      <input id="jitterPct" type="range" min="0" max="100" value="25" />
-    </div>
-
-    <div class="field">
-      <label for="modelSelect">Printer model (sets print width)</label>
-      <select id="modelSelect">
-        <option value="A6">A6 — 384px (58mm)</option>
-        <option value="A6+">A6+ — 576px</option>
-        <option value="A40">A40 — 1728px (80mm)</option>
-        <option value="A40+">A40+ — 1848px</option>
-      </select>
-    </div>
-
-    <div class="field" id="concentrationField">
-      <label for="concentration">Darkness (concentration)</label>
-      <select id="concentration">
-        <option value="0">Light</option>
-        <option value="1" selected>Medium</option>
-        <option value="2">Dark</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label for="feed">Paper feed after print (mm)</label>
-      <input id="feed" type="number" min="0" max="200" value="10" />
-    </div>
-
-    <div class="field">
-      <label for="vpad">Vertical padding above &amp; below text (% each)</label>
-      <input id="vpad" type="number" min="0" max="45" value="10" />
-    </div>
-
-    <div class="field">
-      <label for="dynamicLength" class="row">
-        <input id="dynamicLength" type="checkbox" checked />
-        Dynamic length — fit the strip to the text
-      </label>
-      <p class="hint">On: print just as long as the text needs (use the whole roll). Off: print a fixed page length with the text centered, for pre-cut paper.</p>
-    </div>
-
-    <div class="field" id="dynamicField">
-      <label for="pageMm">Page size — minimum printed length <span id="pageMmVal" class="muted">5.8 mm</span></label>
-      <input id="pageMm" type="range" min="0" max="15" step="0.1" value="5.8" />
-      <p class="hint">Pads short prints so every strip is at least this long.</p>
-    </div>
-
-    <div class="field" id="fixedCmField">
-      <label for="fixedCm">Fixed page length (cm)</label>
-      <input id="fixedCm" type="number" min="1" max="50" step="0.5" value="11" />
-      <p class="hint">Prints exactly this length every time, with the text centered (e.g. 11 cm pre-cut paper).</p>
-    </div>
-
-    <div class="field">
-      <label for="speedPreset">Print speed</label>
-      <select id="speedPreset">
-        <option value="reliable">Reliable — slowest, most compatible</option>
-        <option value="balanced">Balanced — faster (recommended)</option>
-        <option value="fast">Fast — fastest; auto-adjusts if the printer can't keep up</option>
-        <option value="custom">Custom — set write mode / chunk / delay manually</option>
-      </select>
-      <p class="hint">If a print comes out blank, partial, or the printer disconnects, drop to a slower setting.</p>
-    </div>
-
-    <div class="actions">
-      <button id="detectBtn" class="btn btn--ghost" disabled>Detect printer info</button>
-      <button id="testBtn" class="btn btn--ghost" disabled>Print test page</button>
-    </div>
-
-    <details class="advanced">
-      <summary>Troubleshooting</summary>
-      <p class="hint">Printer not showing up by name? Use a full scan to pick it manually.</p>
-      <button id="scanAllBtn" class="btn btn--ghost btn--sm">Scan all Bluetooth devices</button>
-
-      <p class="hint" style="margin-top:14px">If prints fail or the printer disconnects, lower the speed. Once a print works, raise chunk size / lower delay to speed it up.</p>
-      <div class="field">
-        <label for="writeMode">Write mode</label>
-        <select id="writeMode">
-          <option value="1" selected>With response (reliable — recommended)</option>
-          <option value="0">Without response (faster, may drop data)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="chunkSize">Chunk size (bytes per write — keep ≤20 unless a larger MTU works)</label>
-        <input id="chunkSize" type="number" min="1" max="512" value="20" />
-      </div>
-      <div class="field">
-        <label for="writeDelay">Delay between chunks (ms)</label>
-        <input id="writeDelay" type="number" min="0" max="200" value="10" />
-      </div>
-    </details>
-
-    <pre id="deviceInfo" class="info"></pre>
-
-    <p class="hint hint--foot">
-      Requires Chrome/Edge on Android (or desktop) over HTTPS. iOS isn’t supported by browsers yet.
-    </p>
-  </section>
-
+  </div>
+  <noscript><p class="fatal">PeriPrint needs JavaScript.</p></noscript>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>
