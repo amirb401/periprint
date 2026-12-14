@@ -1,115 +1,752 @@
 // Render pipeline: turn text or a drawing into a 1-bit raster the printer wants.
 // Everything renders onto a canvas whose width == the printer's pixel width,
 // then gets packed to bytes (8 px/byte, MSB = leftmost, dark pixel -> bit 1).
-
-// Render `text` as large as possible, black-on-white, centered, onto a canvas
-// `printWidth` px wide. Returns the canvas.
 //
-// orientation 'fill' (default): text is rotated 90° so it runs DOWN the paper
-// length — a number can then be huge. The glyph height fills the printer width;
-// `paddingPct`% blank is added before/after along the length. (This is the
-// big-sideways look you read by turning the strip.)
-// orientation 'upright': normal reading direction, fit to the printer width,
-// with `paddingPct`% blank above/below (smaller, reads directly off the strip).
-// `fitLengthPx` (optional): force the output to exactly this length (down the
-// paper) and grow the text to fill it, keeping `paddingPct`% blank at each end —
-// for fixed-length (pre-cut paper) printing. The text is still bounded by the
-// printer width, so very short text stays width-limited and simply centers.
-// When omitted (0), the length follows the text size as before.
-export function renderText(text, printWidth, opts = {}) {
-  const { orientation = 'fill', paddingPct = 10, font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2, hMargin = 16, maxFont = 1200, fitLengthPx = 0 } = opts;
-  const lines = (text || '').replace(/\r/g, '').split('\n');
-  const measure = document.createElement('canvas').getContext('2d');
+// Centring is done on real INK, not font metrics: fonts like Permanent Marker
+// and Caveat have big asymmetric ascent/descent and side bearings, so centring
+// the em box (textBaseline 'middle', measureText().width) leaves the visible
+// glyphs off-centre. We rasterise, scan pixels for the ink bounding box and
+// place that box so its centre lands on the page centre (±0.5 px).
+//
+// Recommended call order in app.js (text). All composition is in SQUARE pixels
+// at the across-paper resolution W (384 for A6, 576 for A6+), so 1 px along the
+// paper == 1 ESC J feed unit; the printer's row aspect is fixed only at the very
+// end by canvasToRaster's yScale.
+//   const f = FONT_CATALOG.find((e) => e.key === settings.font);
+//   const usable = fixedDots ? maxContentLenPx({ pageLenPx: fixedDots, padPct, tearGapDots: G }) : 0;
+//   let c = renderText(text, W, { orientation, font: f.family, fontWeight: f.weight, style: 'sharpie',
+//                                 sizePct, fitLengthPx: usable, paddingPct: 0, trim: true });
+//   // (handwriting instead: renderHandwriting(text, W, glyphSet, { same opts, penMm, dotsPerMm }))
+//   // optional effects — for 'sharpie' leave faint OFF and jitter OFF (it has its own variation):
+//   c = applyWeight(c, w); c = applyJitter(c, j, seed); c = applyFaint(c, f, seed);
+//   c = centerInk(c);                                   // tight crop + re-centre after effects
+//   const m = computePageMargins({ contentLenPx: c.height, pageLenPx: fixedDots, padPct, tearGapDots: G,
+//                                  minSlipLenPx: dynamic ? mmToDots(pageMm, dotsPerMm) : 0 });
+//   preview  <- composeSlip(c, m, { preview: true })    // what the torn slip looks like (square px)
+//   printing <- canvasToRaster(composeSlip(c, m), rowBytes, 128, { yScale: settings.rowScale })
+//               + buildJob(..., { feed: m.feedDots })    // feed stays in feed units = layout px
+// Drawings: c = centerInk(drawCanvas, { fit: true, fitLenPx: usable }) then the same margins step.
+
+/**
+ * Fonts the UI can offer. Build the picker and @font-face rules from this:
+ *   @font-face { font-family: <family's first name>; src: url(<file>); font-weight: <faceWeight ?? weight>; }
+ * and pass { font: family, fontWeight: weight } to renderText. `file` null =
+ * system font. recommendedSizePct = a good sizePct default for that face
+ * (they differ in how much ink a glyph has); defaultStrokePct = the strokePct
+ * that face should get by default (renderText applies it automatically when
+ * `font` is a catalog family and no strokePct is passed). Default face:
+ * DEFAULT_FONT_KEY. Licences: fonts/<Name>-OFL.txt.
+ */
+export const FONT_CATALOG = Object.freeze([
+  { key: 'marker', label: 'Permanent Marker', family: '"Permanent Marker", cursive', cssFamily: 'Permanent Marker', file: 'fonts/PermanentMarker.ttf', weight: '400', recommendedSizePct: 56, defaultStrokePct: 67 },
+  { key: 'kalam', label: 'Kalam (felt tip)', family: '"Kalam", cursive', cssFamily: 'Kalam', file: 'fonts/Kalam-Bold.ttf', weight: '700', recommendedSizePct: 58, defaultStrokePct: 75 },
+  { key: 'gloria', label: 'Gloria Hallelujah', family: '"Gloria Hallelujah", cursive', cssFamily: 'Gloria Hallelujah', file: 'fonts/GloriaHallelujah.ttf', weight: '400', recommendedSizePct: 58, defaultStrokePct: 100 },
+  { key: 'gochi', label: 'Gochi Hand', family: '"Gochi Hand", cursive', cssFamily: 'Gochi Hand', file: 'fonts/GochiHand-Regular.ttf', weight: '400', recommendedSizePct: 55, defaultStrokePct: 100 },
+  { key: 'caveat', label: 'Caveat', family: '"Caveat", cursive', cssFamily: 'Caveat', file: 'fonts/Caveat.ttf', weight: '700', faceWeight: '400 700', recommendedSizePct: 62, defaultStrokePct: 100 },
+  { key: 'clean', label: 'Clean (Arial)', family: 'Arial, Helvetica, sans-serif', cssFamily: null, file: null, weight: '700', recommendedSizePct: 58, defaultStrokePct: 100 },
+].map(Object.freeze));
+export const DEFAULT_FONT_KEY = 'gloria';
+export const fontByKey = (key) => FONT_CATALOG.find((f) => f.key === key) || FONT_CATALOG.find((f) => f.key === DEFAULT_FONT_KEY);
+const catalogByFamily = (family) => FONT_CATALOG.find((f) => f.family === family);
+
+const DEFAULT_SIDE_MARGIN_PCT = 4; // each side, across the 384-px width
+const MEASURE_PX = 96;             // font size of the cached measuring pass
+const TRIM_SLACK_PX = 12;          // blank kept around ink with trim:true (room for weight/jitter)
+
+const makeCanvas = (w, h) => {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+};
+const ctx2d = (c) => c.getContext('2d', { willReadFrequently: true });
+const whiteCanvas = (w, h) => {
+  const c = makeCanvas(w, h);
+  const x = ctx2d(c);
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, c.width, c.height);
+  return c;
+};
+
+// Ink test on RGBA bytes with integer luminance (×1000, exactly the old
+// 0.299/0.587/0.114 weights, so results match the float version bit-for-bit):
+// transparent = paper.
+const isInk = (d, i, thr1000) => d[i + 3] >= 128 && d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114 < thr1000;
+
+/** 1 byte per pixel ink mask of an ImageData-like {data,width,height}. */
+function inkMask(data, n, threshold = 128) {
+  const thr = threshold * 1000;
+  const m = new Uint8Array(n);
+  for (let p = 0, i = 0; p < n; p++, i += 4) m[p] = isInk(data, i, thr) ? 1 : 0;
+  return m;
+}
+
+/**
+ * Bounding box of the ink on a canvas (alpha ≥ 50% and luminance < threshold).
+ * Returns { x, y, w, h } (integer px, inclusive-exclusive) or null when blank.
+ */
+export function inkBBox(canvas, threshold = 128) {
+  const w = canvas.width, h = canvas.height;
+  const d = ctx2d(canvas).getImageData(0, 0, w, h).data;
+  const thr = threshold * 1000;
+  let x0 = w, x1 = -1, y0 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    let i = y * w * 4;
+    let rowMin = -1, rowMax = -1;
+    for (let x = 0; x < w; x++, i += 4) {
+      if (isInk(d, i, thr)) { if (rowMin < 0) rowMin = x; rowMax = x; }
+    }
+    if (rowMin >= 0) {
+      if (y0 < 0) y0 = y;
+      y1 = y;
+      if (rowMin < x0) x0 = rowMin;
+      if (rowMax > x1) x1 = rowMax;
+    }
+  }
+  if (y0 < 0) return null;
+  return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+// ---------- text measuring (cached) ----------
+// Per line+font: the ink box relative to the pen origin (left, baseline), in em
+// units, from one render at MEASURE_PX. Cleared when web fonts finish loading
+// (otherwise we'd keep the fallback font's metrics).
+const measureCache = new Map();
+if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => measureCache.clear());
+}
+
+// Sub-pixel stroke offset of whatever `drawOutline(ctx, lineWidth)` strokes
+// (the same glyph outlines that were just filled on `c`).
+//   delta > 0: thicken — add an anti-aliased band of `delta` px around the fill.
+//   delta < 0: thin — subtract the band, but only within ~|delta|+1.5 px of real
+//              background (distance-transform gate), so overlapping contours
+//              inside a glyph never get carved.
+// Anti-aliasing gives each edge sub-pixel placement, so the average stroke
+// width tracks the target closely even for thin strokes.
+function offsetOutline(c, drawOutline, delta) {
+  if (!delta) return;
+  const x = ctx2d(c);
+  if (delta > 0) {
+    x.save();
+    x.lineJoin = 'round'; x.lineCap = 'round'; x.strokeStyle = '#000';
+    drawOutline(x, 2 * delta);
+    x.restore();
+    return;
+  }
+  const d = -delta;
+  const bb = inkBBox(c);
+  if (!bb) return;
+  const rx = Math.max(0, bb.x - 2), ry = Math.max(0, bb.y - 2);
+  const rw = Math.min(c.width, bb.x + bb.w + 2) - rx, rh = Math.min(c.height, bb.y + bb.h + 2) - ry;
+  const A = x.getImageData(rx, ry, rw, rh);
+  const a = A.data;
+  const n = rw * rh;
+  const m = new Uint8Array(n);
+  for (let p = 0, i = 3; p < n; p++, i += 4) m[p] = a[i] >= 128 ? 1 : 0;
+  const din = sqEdt(m, rw, rh, 0);
+  const band = makeCanvas(c.width, c.height);
+  const bx = ctx2d(band);
+  bx.lineJoin = 'round'; bx.lineCap = 'round'; bx.strokeStyle = '#000';
+  drawOutline(bx, 2 * d);
+  const b = bx.getImageData(rx, ry, rw, rh).data;
+  const gate = (d + 1.5) * (d + 1.5);
+  for (let p = 0, i = 3; p < n; p++, i += 4) {
+    if (a[i] && b[i] && din[p] <= gate) a[i] = Math.round(a[i] * (1 - b[i] / 255));
+  }
+  x.putImageData(A, rx, ry);
+}
+
+// Render one line at `px` onto a scratch canvas and crop its ink. Returns
+// { canvas (cropped ink, black on transparent), left, top } where left/top are
+// the crop's offset from the pen origin (left edge of text, alphabetic
+// baseline), or null for an all-blank line.
+// fontCss = { weight, family } — the CSS shorthand needs weight BEFORE size.
+// `em` (optional): this line's ink box from the measuring pass, used to size a
+// tight scratch canvas (much less to clear and scan at full size). If the ink
+// touches the scratch edge the hint was wrong and we redo it generously.
+// `delta`: stroke offset in px per side (see offsetOutline).
+function rasterLine(line, fontCss, px, em = null, delta = 0) {
+  const font = `${fontCss.weight} ${px}px ${fontCss.family}`;
+  const grow = Math.ceil(Math.max(0, delta)) + 1;
+  const render = (c, ox, oy) => {
+    const x = ctx2d(c);
+    x.font = font;
+    x.fillStyle = '#000';
+    x.textAlign = 'left';
+    x.textBaseline = 'alphabetic';
+    x.fillText(line, ox, oy);
+    offsetOutline(c, (k, lw) => {
+      k.font = font; k.textAlign = 'left'; k.textBaseline = 'alphabetic'; k.lineWidth = lw;
+      k.strokeText(line, ox, oy);
+    }, delta);
+  };
+  if (em) {
+    const mg = Math.ceil(px * 0.06) + 4 + grow;
+    const ox = mg - Math.floor(em.l * px), oy = mg - Math.floor(em.t * px);
+    const c = makeCanvas(Math.ceil(em.w * px) + 2 * mg + 2, Math.ceil(em.h * px) + 2 * mg + 2);
+    render(c, ox, oy);
+    const bb = inkBBox(c);
+    if (bb && bb.x > 0 && bb.y > 0 && bb.x + bb.w < c.width && bb.y + bb.h < c.height) {
+      const crop = makeCanvas(bb.w, bb.h);
+      ctx2d(crop).drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
+      return { canvas: crop, left: bb.x - ox, top: bb.y - oy };
+    }
+  }
+  const probe = ctx2d(makeCanvas(1, 1));
+  probe.font = font;
+  const adv = probe.measureText(line).width;
+  const padX = Math.ceil(px * 0.75 + 4) + grow, padTop = Math.ceil(px * 1.6 + 4) + grow, padBot = Math.ceil(px * 0.9 + 4) + grow;
+  const c = makeCanvas(Math.ceil(adv) + 2 * padX, padTop + padBot);
+  render(c, padX, padTop);
+  const bb = inkBBox(c);
+  if (!bb) return null;
+  const crop = makeCanvas(bb.w, bb.h);
+  ctx2d(crop).drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
+  return { canvas: crop, left: bb.x - padX, top: bb.y - padTop };
+}
+
+function measureLine(line, fontCss) {
+  const key = `${fontCss.weight}|${fontCss.family}\u0000${line}`;
+  let m = measureCache.get(key);
+  if (m !== undefined) return m;
+  const r = rasterLine(line, fontCss, MEASURE_PX);
+  m = r ? { l: r.left / MEASURE_PX, t: r.top / MEASURE_PX, w: r.canvas.width / MEASURE_PX, h: r.canvas.height / MEASURE_PX } : null;
+  if (measureCache.size > 300) measureCache.delete(measureCache.keys().next().value);
+  measureCache.set(key, m);
+  return m;
+}
+
+// The font's stroke model, measured once per face at 300 px (where pixel
+// quantisation is < 2%) and cached with the other metrics:
+//   w0r    natural average stroke width / font size (measureStrokeWidth 'area')
+//   kThin / kThick  how much that width actually changes per px of outline
+//          offset (both sides): width(δ) ≈ w0 + 2·k·δ. Calibrating k on the
+//          real glyphs absorbs anti-aliasing, joins, stroke ends and counters,
+//          so strokePct lands on target for every face.
+function fontStrokeModel(fontCss) {
+  const key = `${fontCss.weight}|${fontCss.family}\u0000\u0001stroke`;
+  let v = measureCache.get(key);
+  if (v !== undefined) return v;
+  const REF = 300, TXT = '0123456789 HELOVA';
+  v = { w0r: 0, kThin: 1, kThick: 1 };
+  const r0 = rasterLine(TXT, fontCss, REF);
+  if (r0) {
+    const w0 = measureStrokeWidth(r0.canvas);
+    v.w0r = w0 / REF;
+    const k = (d) => {
+      const r = rasterLine(TXT, fontCss, REF, null, d);
+      const kk = r ? (measureStrokeWidth(r.canvas) - w0) / (2 * d) : 1;
+      return Number.isFinite(kk) ? Math.min(1.6, Math.max(0.4, kk)) : 1;
+    };
+    if (w0 > 4) { v.kThin = k(-0.17 * w0); v.kThick = k(0.1 * w0); }
+  }
+  measureCache.set(key, v);
+  return v;
+}
+
+// Em-unit extent of a multi-line block (baselines `lineSpacing` em apart, each
+// line centred on its own ink). Returns { w, h } or null if no ink at all.
+function blockEm(lines, fontCss, lineSpacing) {
+  let w = 0, top = Infinity, bot = -Infinity;
+  lines.forEach((l, i) => {
+    const m = l.trim() ? measureLine(l, fontCss) : null;
+    if (!m) return;
+    w = Math.max(w, m.w);
+    top = Math.min(top, i * lineSpacing + m.t);
+    bot = Math.max(bot, i * lineSpacing + m.t + m.h);
+  });
+  return w > 0 ? { w, h: bot - top } : null;
+}
+
+// ---------- Sharpie style ----------
+// Each glyph is drawn on its own with a small seeded rotation / size / baseline
+// / spacing wobble, the whole line gets a 2–4° tilt, and afterwards the edges
+// are softened and made slightly irregular (blur + noisy threshold). Fills stay
+// solid black: no stipple, no row streaks. All variation is in em units /
+// degrees drawn from a PRNG seeded per line, so it's identical at any font size
+// and the preview equals the print.
+function rasterLineSharpie(line, fontCss, px, seed, delta = 0) {
+  const chars = Array.from(line);
+  const font = `${fontCss.weight} ${px}px ${fontCss.family}`;
+  const probe = ctx2d(makeCanvas(1, 1));
+  probe.font = font;
+  const rand = mulberry32(seed >>> 0 || 1);
+  const tilt = ((rand() < 0.5 ? -1 : 1) * (2 + 2 * rand()) * Math.PI) / 180;
+  const items = [];
+  let drift = 0, prefix = '';
+  for (const ch of chars) {
+    const x = probe.measureText(prefix).width + drift; // prefix advance keeps the font's kerning
+    const adv = probe.measureText(ch).width;
+    prefix += ch;
+    items.push({
+      ch, x, adv,
+      rot: ((rand() - 0.5) * 2 * 3.5 * Math.PI) / 180, // ±3.5° per glyph
+      sc: 1 + (rand() - 0.5) * 0.12,                   // ±6% size
+      sx: 1 + (rand() - 0.5) * 0.08,                   // ±4% width
+      dy: (rand() - 0.5) * 0.07 * px,                  // ±3.5% em baseline
+    });
+    drift += (0.025 + (rand() - 0.5) * 0.06) * px;     // +2.5% em air, ±3% em wobble (no collisions)
+  }
+  const total = probe.measureText(line).width + drift;
+  const mg = Math.ceil(px * 0.6 + Math.abs(total * Math.sin(tilt)) / 2) + 8 + Math.ceil(Math.max(0, delta));
+  const ox = mg, oy = mg + Math.ceil(px * 1.1);
+  const c = makeCanvas(Math.ceil(total) + 2 * mg, Math.ceil(px * 1.5) + 2 * mg);
+  const mid = px * 0.35; // pivot ≈ middle of a capital
+  // Replays every glyph with its transform; mode 'fill' or a stroke line width.
+  const paint = (x, lw = 0) => {
+    x.save();
+    x.font = font;
+    x.fillStyle = '#000';
+    x.textAlign = 'center';
+    x.textBaseline = 'alphabetic';
+    x.translate(ox + total / 2, oy - mid);
+    x.rotate(tilt);
+    x.translate(-total / 2, mid);
+    for (const it of items) {
+      if (!it.ch.trim()) continue;
+      x.save();
+      x.translate(it.x + it.adv / 2, it.dy - mid);
+      x.rotate(it.rot);
+      x.scale(it.sc * it.sx, it.sc);
+      if (lw) { x.lineWidth = lw / it.sc; x.strokeText(it.ch, 0, mid); } else x.fillText(it.ch, 0, mid);
+      x.restore();
+    }
+    x.restore();
+  };
+  paint(ctx2d(c));
+  offsetOutline(c, paint, delta);
+  const bb = inkBBox(c);
+  if (!bb) return null;
+  const crop = makeCanvas(bb.w, bb.h);
+  ctx2d(crop).drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
+  return { canvas: crop, left: bb.x - ox, top: bb.y - oy };
+}
+
+// Seeded smooth 2-D value noise in [0,1).
+function valueNoise(seed) {
+  const h = (ix, iy) => {
+    let t = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed | 0, 2246822519);
+    t = Math.imul(t ^ (t >>> 13), 1274126177);
+    return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
+  };
+  return (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    let fx = x - ix, fy = y - iy;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const a = h(ix, iy), b = h(ix + 1, iy), c = h(ix, iy + 1), d = h(ix + 1, iy + 1);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  };
+}
+
+/**
+ * Felt-tip edge: soften the ink (2× 3×3 box blur of coverage) and re-threshold
+ * against smooth seeded noise, so edges wobble by ~1 px like ink soaking into
+ * paper, while fills stay solid. `strokePx` ≈ typical stroke width (sets the
+ * noise scale). `roughness` 0..1. Returns a NEW black-on-transparent canvas
+ * with a 4 px margin (crop with cropInk afterwards).
+ */
+export function roughenInk(src, { seed = 1, roughness = 0.5, strokePx = 24 } = {}) {
+  const M = 4;
+  const w = src.width + 2 * M, h = src.height + 2 * M;
+  const c = makeCanvas(w, h);
+  const x = ctx2d(c);
+  x.drawImage(src, M, M);
+  if (roughness <= 0) return c;
+  const img = x.getImageData(0, 0, w, h);
+  const d = img.data;
+  let a = new Float32Array(w * h);
+  const thr = 128 * 1000;
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) a[p] = isInk(d, i, thr) ? 1 : 0;
+  let b = new Float32Array(w * h);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++) { // horizontal
+      const r = y * w;
+      for (let xx = 0; xx < w; xx++) b[r + xx] = (a[r + xx] + (xx > 0 ? a[r + xx - 1] : 0) + (xx < w - 1 ? a[r + xx + 1] : 0)) / 3;
+    }
+    for (let y = 0; y < h; y++) { // vertical
+      const r = y * w;
+      for (let xx = 0; xx < w; xx++) a[r + xx] = (b[r + xx] + (y > 0 ? b[r + xx - w] : 0) + (y < h - 1 ? b[r + xx + w] : 0)) / 3;
+    }
+  }
+  const n1 = valueNoise(seed), n2 = valueNoise(seed ^ 0x5bd1e995);
+  const s1 = 1 / Math.max(5, strokePx * 0.45), s2 = 1 / Math.max(2.5, strokePx * 0.15);
+  const amp = 0.32 * Math.min(1, Math.max(0, roughness));
+  for (let y = 0, p = 0; y < h; y++) {
+    for (let xx = 0; xx < w; xx++, p++) {
+      const v = a[p];
+      let on = 0;
+      if (v >= 0.99) on = 1;
+      else if (v > 0.01) on = v >= 0.5 + amp * ((n1(xx * s1, y * s1) - 0.5) * 1.4 + (n2(xx * s2, y * s2) - 0.5) * 0.6) ? 1 : 0;
+      const i = p * 4;
+      d[i] = d[i + 1] = d[i + 2] = 0; d[i + 3] = on ? 255 : 0;
+    }
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+// ---------- stroke width control ----------
+// Exact squared Euclidean distance transform (Felzenszwalb–Huttenlocher), in
+// place on a Float64Array grid: 0 at "source" pixels, INF elsewhere.
+const EDT_INF = 1e20;
+function edt1d(f, n, d, v, z) {
+  let k = 0;
+  v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) { k--; s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++;
+    d[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+  }
+}
+/** Squared distance from every pixel to the nearest pixel with mask[p] === target. */
+function sqEdt(mask, w, h, target) {
+  const g = new Float64Array(w * h);
+  for (let p = 0; p < w * h; p++) g[p] = mask[p] === target ? 0 : EDT_INF;
+  const n = Math.max(w, h);
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = g[y * w + x];
+    edt1d(f, h, d, v, z);
+    for (let y = 0; y < h; y++) g[y * w + x] = d[y];
+  }
+  for (let y = 0; y < h; y++) {
+    const r = y * w;
+    for (let x = 0; x < w; x++) f[x] = g[r + x];
+    edt1d(f, w, d, v, z);
+    for (let x = 0; x < w; x++) g[r + x] = d[x];
+  }
+  return g;
+}
+// Ink mask with a blank border of `pad` px (so ink touching the canvas edge
+// still has background around it).
+function paddedMask(canvas, pad) {
+  const w0 = canvas.width, h0 = canvas.height;
+  const d = ctx2d(canvas).getImageData(0, 0, w0, h0).data;
+  const w = w0 + 2 * pad, h = h0 + 2 * pad;
+  const m = new Uint8Array(w * h);
+  const thr = 128 * 1000;
+  for (let y = 0; y < h0; y++) {
+    for (let x = 0, i = y * w0 * 4; x < w0; x++, i += 4) if (isInk(d, i, thr)) m[(y + pad) * w + x + pad] = 1;
+  }
+  return { m, w, h };
+}
+// Median stroke width from the distance-transform ridge: the inner distance at
+// local maxima (≈ stroke centre line) is ≈ half the stroke width.
+function strokeWidthFromMask(m, w, h) {
+  const din = sqEdt(m, w, h, 0);
+  const vals = [];
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x;
+      if (!m[p]) continue;
+      const c = din[p];
+      if (c < 1) continue;
+      if (c >= din[p - 1] && c >= din[p + 1] && c >= din[p - w] && c >= din[p + w] &&
+          c >= din[p - w - 1] && c >= din[p - w + 1] && c >= din[p + w - 1] && c >= din[p + w + 1]) vals.push(Math.sqrt(c));
+    }
+  }
+  if (!vals.length) return { width: 0, din };
+  vals.sort((a, b) => a - b);
+  const r = vals[vals.length >> 1];
+  return { width: Math.max(1, 2 * r - 0.5), din };
+}
+
+/**
+ * Stroke width (px) of the ink on a canvas, 0 if blank. For tests / UI.
+ *   method 'area' (default): 2·area / boundary length — sub-pixel, averages over
+ *     every stroke (diagonals read a bit thin, but equally so before/after, so
+ *     ratios are exact enough).
+ *   method 'ridge': median distance-transform ridge × 2 (what renderText uses at
+ *     300 px to learn each font's natural stroke).
+ */
+export function measureStrokeWidth(canvas, { method = 'area' } = {}) {
+  const { m, w, h } = paddedMask(canvas, 2);
+  if (method === 'ridge') return strokeWidthFromMask(m, w, h).width;
+  let area = 0, edges = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1, p = y * w + 1; x < w - 1; x++, p++) {
+      if (!m[p]) continue;
+      area++;
+      edges += (m[p - 1] ? 0 : 1) + (m[p + 1] ? 0 : 1) + (m[p - w] ? 0 : 1) + (m[p + w] ? 0 : 1);
+    }
+  }
+  return edges ? (2 * area) / edges : 0;
+}
+
+/**
+ * Thin/thicken ink to `strokePct`% of its own measured median stroke width
+ * (100 = unchanged, range 50–140), never thinner than `minStrokePx`. Works on
+ * any canvas (black on transparent or on white); returns a NEW black-on-
+ * transparent canvas with a margin (crop with cropInk), or the input if no
+ * change is needed. Because it measures the real stroke, the result is the
+ * same on 384 and 576 px heads and at any size.
+ */
+export function applyStrokePct(src, strokePct = 100, { minStrokePx = 3 } = {}) {
+  const pct = Math.min(140, Math.max(50, Number(strokePct) || 100));
+  if (Math.abs(pct - 100) < 0.5) return src;
+  const base = paddedMask(src, 2);
+  const { width: W0, din } = strokeWidthFromMask(base.m, base.w, base.h);
+  if (!W0) return src;
+  const target = Math.max(minStrokePx, (W0 * pct) / 100);
+  const delta = (W0 - target) / 2; // >0 erode, <0 dilate (px per side)
+  if (Math.abs(delta) < 0.5) return src;
+  let m, w, h;
+  if (delta > 0) {
+    ({ w, h } = base);
+    m = new Uint8Array(w * h);
+    const t = (delta + 0.5) * (delta + 0.5);
+    for (let p = 0; p < w * h; p++) m[p] = base.m[p] && din[p] > t ? 1 : 0;
+  } else {
+    const grow = -delta;
+    const big = paddedMask(src, Math.ceil(grow) + 3);
+    ({ w, h } = big);
+    const dout = sqEdt(big.m, w, h, 1);
+    const t = (grow + 0.5) * (grow + 0.5);
+    m = new Uint8Array(w * h);
+    for (let p = 0; p < w * h; p++) m[p] = big.m[p] || dout[p] <= t ? 1 : 0;
+  }
+  const c = makeCanvas(w, h);
+  const x = ctx2d(c);
+  const img = x.createImageData(w, h);
+  const d = img.data;
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) if (m[p]) { d[i] = d[i + 1] = d[i + 2] = 0; d[i + 3] = 255; }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Crop a canvas to its ink box (null if blank). */
+export function cropInk(src) {
+  const bb = inkBBox(src);
+  if (!bb) return null;
+  const c = makeCanvas(bb.w, bb.h);
+  ctx2d(c).drawImage(src, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
+  return c;
+}
+
+// Build the tightly-cropped ink block at font size `px`: each line rendered at
+// full resolution, cropped to its own ink, centred horizontally on the block;
+// lines keep their natural baseline pitch. Black on transparent.
+// `seed` set -> Sharpie per-glyph variation.
+function buildBlock(lines, fontCss, px, lineSpacing, seed = null, delta = 0) {
+  const parts = [];
+  lines.forEach((l, i) => {
+    let r = null;
+    if (l.trim()) {
+      r = seed == null
+        ? rasterLine(l, fontCss, px, measureLine(l, fontCss), delta)
+        : rasterLineSharpie(l, fontCss, px, (seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, delta);
+    }
+    if (r) parts.push({ r, top: Math.round(i * lineSpacing * px + r.top) });
+  });
+  if (!parts.length) return null;
+  const bw = Math.max(...parts.map((p) => p.r.canvas.width));
+  const top = Math.min(...parts.map((p) => p.top));
+  const bh = Math.max(...parts.map((p) => p.top + p.r.canvas.height)) - top;
+  const c = makeCanvas(bw, bh);
+  const x = ctx2d(c);
+  for (const p of parts) x.drawImage(p.r.canvas, Math.round((bw - p.r.canvas.width) / 2), p.top - top);
+  return c;
+}
+
+/**
+ * Place an ink block (cropped, unrotated, black on transparent) into a new white
+ * W×L canvas, centred; rotate=true turns it −90° (text runs down the paper,
+ * read by turning the slip). Integer-only transforms: no resampling blur,
+ * centre error ≤ 0.5 px.
+ */
+export function placeInkBlock(block, W, L, rotate) {
+  const out = whiteCanvas(W, L);
+  const x = ctx2d(out);
+  if (rotate) {
+    const x0 = Math.round((W - block.height) / 2);
+    const y0 = Math.round((L - block.width) / 2);
+    x.setTransform(0, -1, 1, 0, x0, y0 + block.width); // (u,v) -> (x0+v, y0+bw−u)
+    x.drawImage(block, 0, 0);
+    x.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    x.drawImage(block, Math.round((W - block.width) / 2), Math.round((L - block.height) / 2));
+  }
+  return out;
+}
+
+/** Ink extent across the paper as % of width: clamp to 20–92, default 58. */
+export const DEFAULT_SIZE_PCT = 58;
+export const clampSizePct = (v) => Math.min(92, Math.max(20, Number.isFinite(+v) && v !== null && v !== '' ? +v : DEFAULT_SIZE_PCT));
+
+/**
+ * Shared fit + placement for any "ink block at scale s" builder (text and
+ * handwriting). `build(s)` returns a cropped black-on-transparent block or null;
+ * `est` is the block size at s=1 ({w,h}, may be approximate); `fixedPx` is
+ * ink that doesn't scale (e.g. pen width). Iterates until the real ink hits
+ * the budget (±1%) without overflowing, then places it on the page.
+ */
+export function fitAndPlace(build, est, W, opts = {}) {
+  const {
+    orientation = 'fill', paddingPct = 10, fitLengthPx = 0, trim = false, trimSlackPx = TRIM_SLACK_PX,
+    minScale = 0, maxScale = Infinity, fixedPx = 0,
+  } = opts;
+  const fill = orientation !== 'upright';
   const pad = Math.min(0.45, Math.max(0, paddingPct / 100));
   const fitLen = fitLengthPx > 0 ? Math.round(fitLengthPx) : 0;
-  const usableLen = fitLen * (1 - 2 * pad); // length available for text after padding
-  const fitFont = (budget) => {
-    for (let s = maxFont; s >= 8; s -= 2) {
-      measure.font = `bold ${s}px ${font}`;
-      if (budget(s)) return s;
-    }
-    return 8;
+  const usableLen = fitLen * (1 - 2 * pad);
+  const crossBudget = W * (opts.crossFrac ?? clampSizePct(opts.sizePct) / 100);
+  const ratio = (b) => {
+    const across = fill ? b.h : b.w, along = fill ? b.w : b.h;
+    let k = (crossBudget - fixedPx) / Math.max(1e-6, across - fixedPx);
+    if (fitLen) k = Math.min(k, (usableLen - fixedPx) / Math.max(1e-6, along - fixedPx));
+    return k;
   };
-  // Real ink extent of the line block at font size `s`: the longest line's width
-  // and the block's true height from actual glyph bounds. The nominal font size
-  // runs ~30% taller than digits, and that slack is exactly what left big blank
-  // margins — so fixed-mode fitting measures the real glyphs instead.
-  const measureBlock = (s) => {
-    measure.font = `bold ${s}px ${font}`;
-    let maxW = 0, glyphH = 0;
-    for (const l of lines) {
-      const m = measure.measureText(l || ' ');
-      maxW = Math.max(maxW, m.width);
-      const h = (m.actualBoundingBoxAscent || s * 0.72) + (m.actualBoundingBoxDescent || s * 0.04);
-      glyphH = Math.max(glyphH, h);
-    }
-    const blockH = (lines.length - 1) * s * lineSpacing + glyphH; // stacked lines + gaps
-    return { maxW, blockH };
-  };
-
-  if (orientation === 'upright') {
-    const usable = printWidth - hMargin * 2;
-    // Width-fit as before; when filling a fixed page, also grow the real glyph
-    // block to fill the usable length — take the largest font meeting both.
-    const fs = fitFont((s) => {
-      const b = measureBlock(s);
-      if (b.maxW > usable) return false;
-      if (fitLen && b.blockH > usableLen) return false;
-      return true;
-    });
-    const lineH = Math.round(fs * lineSpacing);
-    const textH = lines.length * lineH;
-    const height = fitLen || Math.max(textH + 2, Math.round(textH / (1 - 2 * pad)));
-    const top = Math.round((height - textH) / 2);
-    const canvas = document.createElement('canvas');
-    canvas.width = printWidth;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, printWidth, height);
-    ctx.fillStyle = '#000';
-    ctx.font = `bold ${fs}px ${font}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    lines.forEach((l, i) => ctx.fillText(l, printWidth / 2, top + lineH * (i + 0.5)));
-    return canvas;
+  const clampS = (s) => Math.max(minScale, Math.min(maxScale, s));
+  let s = clampS(ratio({ w: est.w + fixedPx, h: est.h + fixedPx }));
+  let block = build(s);
+  for (let iter = 0; iter < 4 && block; iter++) {
+    const k = ratio({ w: block.width, h: block.height });
+    const across = fill ? block.height : block.width;
+    const overflow = k < 1 - 0.5 / Math.max(across, 1);
+    if (!overflow && k <= 1.01) break;          // within budget and ≥ ~99% of it
+    const ns = clampS(s * k * (overflow ? 0.997 : 0.999));
+    if (Math.abs(ns - s) < 1e-3) break;
+    s = ns;
+    block = build(s);
   }
+  if (!block) return whiteCanvas(W, fitLen || (trim ? 2 * trimSlackPx : 8));
+  const alongInk = fill ? block.width : block.height;
+  let L;
+  if (fitLen) L = fitLen;
+  else if (trim) L = alongInk + 2 * Math.max(0, Math.round(trimSlackPx));
+  else L = Math.max(alongInk + 2, Math.round(alongInk / (1 - 2 * pad)));
+  return placeInkBlock(block, W, L, fill);
+}
 
-  // fill: rotate 90°. The stacked line block fills the printer width (cross
-  // axis); the line length becomes the print length (down the paper).
-  const crossBudget = printWidth * 0.92; // small side margins
-  // Dynamic keeps the original nominal-size fit (length follows the text). Fixed
-  // grows the real glyph block to fill the page: ink height must fit the width
-  // (cross axis) and the line length must fit the usable page length — largest
-  // font meeting both. Measuring real glyphs is what makes the text fill the
-  // width instead of leaving ~30% blank on each side.
-  const fs = fitLen
-    ? fitFont((s) => {
-        const b = measureBlock(s);
-        return b.blockH <= crossBudget && b.maxW <= usableLen;
-      })
-    : fitFont((s) => lines.length * (s * lineSpacing) <= crossBudget);
-  const lineH = Math.round(fs * lineSpacing);
-  measure.font = `bold ${fs}px ${font}`;
-  const textLen = Math.max(...lines.map((l) => measure.measureText(l || ' ').width));
-  const length = fitLen || Math.max(textLen + 2, Math.round(textLen / (1 - 2 * pad)));
+function hashStr(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
 
-  const canvas = document.createElement('canvas');
-  canvas.width = printWidth;
-  canvas.height = length;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, printWidth, length);
-  ctx.fillStyle = '#000';
-  ctx.font = `bold ${fs}px ${font}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.save();
-  ctx.translate(printWidth / 2, length / 2);
-  ctx.rotate(-Math.PI / 2);
-  lines.forEach((l, i) => ctx.fillText(l, 0, lineH * (i - (lines.length - 1) / 2)));
-  ctx.restore();
-  return canvas;
+/**
+ * Render `text` black-on-white, INK-centred on both axes, onto a canvas
+ * `printWidth` px wide. Returns the canvas.
+ *
+ * orientation 'fill' (default): text rotated 90° so it runs DOWN the paper.
+ * orientation 'upright': normal reading direction.
+ * Options (old names kept):
+ *   style ('sharpie') 'sharpie' = hand-written felt-tip look (per-glyph seeded
+ *                     variation, tilt, soft irregular edges, solid fills);
+ *                     'print' = clean typeset glyphs (the old look).
+ *   sizePct (58)      ink extent ACROSS the paper as % of printWidth (20–92).
+ *                     Legacy: if sizePct is absent but sideMarginPct/hMargin is
+ *                     given, sizePct = 100 − 2×side margin.
+ *   seed              variation seed (default: hash of text+font) — pass the same
+ *                     seed for preview and print (default already guarantees it).
+ *   roughness (0.5)   sharpie edge irregularity 0..1
+ *   strokePct         stroke thickness as % of the font's natural stroke (50–140),
+ *                     measured on the rendered ink, so it looks the same on 384/576
+ *                     heads and at any sizePct. Default: the catalog entry's
+ *                     defaultStrokePct when `font` is a catalog family, else 100.
+ *   minStrokePx (3)   thinning never goes below this stroke width
+ *   paddingPct (10)   blank at each end along the paper, % of the output length
+ *                     (dynamic) or of fitLengthPx (fixed). Use 0 with trim/layout.js.
+ *   font, fontWeight  (default '400' for sharpie, 'bold' for print — pass
+ *                     FONT_CATALOG[i].weight), lineSpacing (1.2), maxFont (1200)
+ *   fitLengthPx (0)   fixed output length; text grows until its ink fills the
+ *                     usable length (fitLengthPx minus padding) or sizePct.
+ *   trim (false)      dynamic only: output length = ink length + 2×trimSlackPx.
+ *   trimSlackPx (12)
+ */
+export function renderText(text, printWidth, opts = {}) {
+  const {
+    orientation = 'fill', font = 'Arial, Helvetica, sans-serif', lineSpacing = 1.2,
+    maxFont = 1200, style = 'sharpie', roughness = 0.5,
+  } = opts;
+  const sharpie = style !== 'print';
+  const fontWeight = opts.fontWeight || (sharpie ? '400' : 'bold');
+  const W = Math.round(printWidth);
+  let sizePct = opts.sizePct;
+  if (sizePct == null && (opts.sideMarginPct != null || opts.hMargin != null)) {
+    const sidePct = opts.sideMarginPct ?? (opts.hMargin / W) * 100;
+    sizePct = 100 - 2 * sidePct;
+  }
+  sizePct = clampSizePct(sizePct);
+  const fontCss = { weight: fontWeight, family: font || 'Arial, Helvetica, sans-serif' };
+  const src = (text || '').replace(/\r/g, '');
+  const lines = src.split('\n');
+  const seed = sharpie ? (opts.seed ?? hashStr(`${src}|${fontCss.family}`)) >>> 0 : null;
+
+  const em = blockEm(lines, fontCss, lineSpacing);
+  if (!em) return fitAndPlace(() => null, { w: 1, h: 1 }, W, opts);
+  const strokePct = Math.min(140, Math.max(50, Number(opts.strokePct ?? catalogByFamily(fontCss.family)?.defaultStrokePct ?? 100) || 100));
+  const minStrokePx = opts.minStrokePx ?? 3;
+  const build = (px) => {
+    px = Math.max(4, Math.round(px * 4) / 4);
+    // stroke offset per side, from the font's natural stroke at this size
+    let delta = 0;
+    if (Math.abs(strokePct - 100) >= 0.5) {
+      const sm = fontStrokeModel(fontCss);
+      const w0 = sm.w0r * px;
+      if (w0 > 0) {
+        const need = Math.max(minStrokePx, (w0 * strokePct) / 100) - w0; // total width change
+        delta = need / (2 * (need < 0 ? sm.kThin : sm.kThick));
+      }
+      if (Math.abs(delta) < 0.05) delta = 0;
+    }
+    let b = buildBlock(lines, fontCss, px, lineSpacing, seed, delta);
+    if (b && sharpie && roughness > 0) b = cropInk(roughenInk(b, { seed, roughness, strokePx: px * 0.13 }));
+    return b;
+  };
+  return fitAndPlace(build, em, W, { ...opts, sizePct, minScale: 4, maxScale: maxFont });
+}
+
+/**
+ * Re-centre whatever ink is on `canvas` (text after effects, or a drawing).
+ * Returns a NEW white canvas, same width:
+ *   pageLenPx 0  -> length = ink length (tight crop along the paper)
+ *   pageLenPx >0 -> exactly that length, ink centred in it
+ * The ink is always centred across the width (±0.5 px).
+ * fit: true scales the ink box (aspect kept) to fill width×(1−2·sideMarginPct)
+ * and, if given, fitLenPx (else pageLenPx) along the paper — for drawings.
+ */
+export function centerInk(canvas, { pageLenPx = 0, sideMarginPct = DEFAULT_SIDE_MARGIN_PCT, fit = false, fitLenPx = 0 } = {}) {
+  const W = canvas.width;
+  const bb = inkBBox(canvas);
+  if (!bb) return whiteCanvas(W, pageLenPx || canvas.height);
+  let dw = bb.w, dh = bb.h;
+  if (fit) {
+    const side = Math.min(0.45, Math.max(0, sideMarginPct / 100));
+    const alongMax = fitLenPx || pageLenPx || Infinity;
+    const s = Math.min((W * (1 - 2 * side)) / bb.w, alongMax / bb.h);
+    dw = Math.max(1, Math.round(bb.w * s));
+    dh = Math.max(1, Math.round(bb.h * s));
+  }
+  const L = pageLenPx > 0 ? Math.round(pageLenPx) : dh;
+  const out = whiteCanvas(W, L);
+  const x = ctx2d(out);
+  x.imageSmoothingEnabled = fit;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(canvas, bb.x, bb.y, bb.w, bb.h, Math.round((W - dw) / 2), Math.round((L - dh) / 2), dw, dh);
+  return out;
+}
+
+/**
+ * Add the blank rows from layout.js computePageMargins() around a content canvas.
+ *   preview false (default): lead + content + trail = the raster to send
+ *     (then send margins.feedDots of feed).
+ *   preview true: top margin (incl. tear gap) + content + bottom margin = the
+ *     slip the performer actually tears off — use this for the on-screen preview.
+ */
+export function composeSlip(content, margins, { preview = false } = {}) {
+  const top = Math.max(0, Math.round(preview ? margins.topMarginPx : margins.leadBlankRows));
+  const bot = Math.max(0, Math.round(preview ? margins.bottomMarginPx : margins.trailBlankRows));
+  if (!top && !bot) return content;
+  const out = whiteCanvas(content.width, content.height + top + bot);
+  ctx2d(out).drawImage(content, 0, top);
+  return out;
 }
 
 // Deterministic PRNG (mulberry32) so a given seed always yields the same
@@ -123,74 +760,87 @@ function mulberry32(a) {
   };
 }
 
+// Write a 0/1 mask back as opaque black/white pixels.
+function putMask(c, mask, img) {
+  const d = img.data;
+  for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
+    const v = mask[p] ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+  }
+  ctx2d(c).putImageData(img, 0, 0);
+  return c;
+}
+function readMask(srcCanvas) {
+  const w = srcCanvas.width, h = srcCanvas.height;
+  const img = ctx2d(srcCanvas).getImageData(0, 0, w, h);
+  return { w, h, img, mask: inkMask(img.data, w * h) };
+}
+
 // "Faded ink" effect: make the strokes look written-a-while-ago rather than
 // freshly printed. Since the printer is 1-bit (a dot is on or off, no grey), we
 // fake fading by removing a fraction of the ink dots — more aggressively at
 // stroke edges (so lines also thin out), lightly in the interior (so fills go
 // patchy). `pct` 0..100 sets the intensity. Deterministic given `seed`.
-// Returns a NEW canvas; the input is left untouched.
+// Returns a NEW canvas (binarised); the input is left untouched.
+// Leave OFF for renderText style 'sharpie' — the stipple reads as "printed".
 export function applyFaint(srcCanvas, pct, seed = 1) {
   const amt = Math.min(100, Math.max(0, pct)) / 100;
   if (amt <= 0) return srcCanvas;
-  const w = srcCanvas.width, h = srcCanvas.height;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(srcCanvas, 0, 0);
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-
-  // Snapshot the ink map first so erosion doesn't cascade within one pass.
-  const ink = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const lum = d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      ink[y * w + x] = lum < 128 ? 1 : 0;
-    }
-  }
-  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : ink[y * w + x]);
+  const { w, h, img, mask: ink } = readMask(srcCanvas);
+  const out = new Uint8Array(ink); // erode from a snapshot so it doesn't cascade
   const rand = mulberry32(seed >>> 0 || 1);
   const pInside = 0.45 * amt; // overall thinning of fills
   const pEdge = 0.85 * amt;   // stronger erosion at edges -> thinner strokes
-
   for (let y = 0; y < h; y++) {
+    const row = y * w;
     for (let x = 0; x < w; x++) {
-      if (!ink[y * w + x]) continue;
-      const edge = !at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || !at(x, y + 1);
-      if (rand() < (edge ? pEdge : pInside)) {
-        const i = (y * w + x) * 4;
-        d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255; // erase this dot
-      }
+      const p = row + x;
+      if (!ink[p]) continue;
+      const edge = x === 0 || !ink[p - 1] || x === w - 1 || !ink[p + 1] || y === 0 || !ink[p - w] || y === h - 1 || !ink[p + w];
+      if (rand() < (edge ? pEdge : pInside)) out[p] = 0;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return c;
+  return putMask(makeCanvas(w, h), out, img);
 }
 
-// "Ink bleed / jitter": nudge each row horizontally by a small, smoothly varying
-// amount so straight strokes get a hand-drawn wobble (vertical strokes go wavy).
-// `pct` 0..100 scales the max offset (~6px at 100%). Uses a mean-reverting random
-// walk so the wobble looks organic, not like torn rows. Deterministic given
-// `seed`; returns a NEW canvas (input untouched).
+// "Ink bleed / jitter": bend strokes with a gentle, LOW-frequency horizontal
+// wave so straight vertical strokes look hand-drawn. `pct` 0..100 scales the
+// max offset (~4 px at 100%). The offset is a sum of two slow sinusoids (period
+// ≥ ~25 rows), so neighbouring rows differ by < 1 px: strokes curve, they never
+// break into the row streaks the old random walk produced. Zero-mean, so the
+// ink stays centred. Deterministic given `seed`; returns a NEW canvas.
+// Not needed with renderText style 'sharpie' (it has its own variation).
 export function applyJitter(srcCanvas, pct, seed = 1) {
   const amt = Math.min(100, Math.max(0, pct)) / 100;
-  const maxOff = Math.round(amt * 6);
-  if (maxOff <= 0) return srcCanvas;
+  const maxOff = amt * 4;
+  if (maxOff < 0.5) return srcCanvas;
   const w = srcCanvas.width, h = srcCanvas.height;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, w, h); // shifting exposes a strip on one side — keep it white
   const rand = mulberry32(seed >>> 0 || 1);
-  let off = 0;
+  const waves = [
+    { k: (2 * Math.PI) / (70 + rand() * 90), ph: rand() * 6.283, a: 0.65 },
+    { k: (2 * Math.PI) / (26 + rand() * 24), ph: rand() * 6.283, a: 0.35 },
+  ];
+  const offs = new Float64Array(h);
+  let sum = 0;
   for (let y = 0; y < h; y++) {
-    off = off * 0.85 + (rand() - 0.5) * maxOff * 0.7; // smooth wander around 0
-    if (off > maxOff) off = maxOff;
-    if (off < -maxOff) off = -maxOff;
-    ctx.drawImage(srcCanvas, 0, y, w, 1, Math.round(off), y, w, 1);
+    let o = 0;
+    for (const wv of waves) o += wv.a * Math.sin(wv.k * y + wv.ph);
+    offs[y] = o * maxOff; sum += offs[y];
   }
+  const mean = sum / h;
+  const lim = Math.ceil(maxOff);
+  const src = new Uint32Array(ctx2d(srcCanvas).getImageData(0, 0, w, h).data.buffer);
+  const c = makeCanvas(w, h);
+  const img = ctx2d(c).createImageData(w, h);
+  const dst = new Uint32Array(img.data.buffer);
+  dst.fill(0xffffffff); // exposed strip stays white (byte order irrelevant: all 0xff)
+  for (let y = 0; y < h; y++) {
+    const o = Math.max(-lim, Math.min(lim, Math.round(offs[y] - mean)));
+    const r = y * w;
+    if (o >= 0) dst.set(src.subarray(r, r + w - o), r + o);
+    else dst.set(src.subarray(r - o, r + w), r);
+  }
+  ctx2d(c).putImageData(img, 0, 0);
   return c;
 }
 
@@ -198,99 +848,269 @@ export function applyJitter(srcCanvas, pct, seed = 1) {
 // `steps` dilate the ink (thicker, marker-like), negative erode it (thinner,
 // fine-pen). Each step is ~1px at the 384px print resolution. Returns a NEW
 // canvas; binarizes (fine — it prints 1-bit anyway). 0 is a no-op.
+// Dilation grows the ink box by `steps` px on every side (symmetric, so the
+// centre doesn't move); keep ≥ steps px of blank around ink (renderText trim
+// slack does) or call centerInk afterwards.
 export function applyWeight(srcCanvas, steps) {
   const n = Math.round(steps);
   if (!n) return srcCanvas;
-  const w = srcCanvas.width, h = srcCanvas.height;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(srcCanvas, 0, 0);
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-  let ink = new Uint8Array(w * h);
-  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
-    const lum = d[i + 3] < 128 ? 255 : 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    ink[p] = lum < 128 ? 1 : 0;
-  }
+  const { w, h, img, mask } = readMask(srcCanvas);
+  let ink = mask;
   const dilate = n > 0;
-  const at = (a, x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : a[y * w + x]);
+  let next = new Uint8Array(w * h);
   for (let s = 0; s < Math.abs(n); s++) {
-    const next = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
+      const row = y * w;
       for (let x = 0; x < w; x++) {
-        const p = y * w + x;
-        const nbrs = ink[p] && at(ink, x - 1, y) && at(ink, x + 1, y) && at(ink, x, y - 1) && at(ink, x, y + 1);
-        const any = ink[p] || at(ink, x - 1, y) || at(ink, x + 1, y) || at(ink, x, y - 1) || at(ink, x, y + 1);
-        next[p] = dilate ? (any ? 1 : 0) : (nbrs ? 1 : 0);
+        const p = row + x;
+        const l = x > 0 ? ink[p - 1] : 0, r = x < w - 1 ? ink[p + 1] : 0;
+        const u = y > 0 ? ink[p - w] : 0, d = y < h - 1 ? ink[p + w] : 0;
+        next[p] = dilate ? (ink[p] | l | r | u | d) : (ink[p] & l & r & u & d);
       }
     }
-    ink = next;
+    [ink, next] = [next, ink];
   }
-  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
-    const v = ink[p] ? 0 : 255;
-    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  return c;
+  return putMask(makeCanvas(w, h), ink, img);
 }
 
 // Enforce a minimum printed length: if the source is shorter than `minPx`,
 // return a NEW canvas of that height with the content centered on white (adds
 // blank leader/trailer). Shorter sources are returned untouched. The canvas
 // width matches the print width 1:1, so `minPx` == page-length in dots.
+// (Superseded for slips by computePageMargins({ minSlipLenPx }) + composeSlip,
+// which also compensates for the tear gap; kept for compatibility.)
 export function padToLength(srcCanvas, minPx) {
   const min = Math.round(minPx || 0);
   if (min <= 0 || srcCanvas.height >= min) return srcCanvas;
-  const c = document.createElement('canvas');
-  c.width = srcCanvas.width;
-  c.height = min;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(srcCanvas, 0, Math.round((min - srcCanvas.height) / 2));
+  const c = whiteCanvas(srcCanvas.width, min);
+  ctx2d(c).drawImage(srcCanvas, 0, Math.round((min - srcCanvas.height) / 2));
   return c;
 }
 
-// Pack a canvas to a 1-bit raster. Pads height up so it's an exact byte grid.
+// Pack a canvas to a 1-bit raster.
 // threshold: luminance (0..255) below which a pixel is treated as "ink".
-export function canvasToRaster(canvas, rowBytes, threshold = 128) {
+// yScale: raster rows per canvas row. Compose everything in SQUARE pixels at the
+//   across-paper resolution (so 1 canvas px == 1 ESC J feed unit); if the
+//   printer's raster rows advance the paper more than one feed unit (PeriPage
+//   A6+ V1.12_304dpi: rows are 1/6 mm, feed units 1/12 mm -> yScale 0.5), pass
+//   that ratio and the image is resampled vertically here. Resampling is area
+//   coverage (ink if ≥ 50% of the covered source rows are ink) plus a survival
+//   pass: every inked source pixel forces ink in the output row that contains
+//   its centre, so 1–2 px lines never vanish.
+// Returns { raster, height (= raster rows), width }.
+export function canvasToRaster(canvas, rowBytes, threshold = 128, { yScale = 1 } = {}) {
   const width = rowBytes * 8;
-  // Scale-to-fit onto a width-correct working canvas (keeps aspect ratio).
-  const scale = width / canvas.width;
-  const height = Math.max(1, Math.round(canvas.height * scale));
-  const work = document.createElement('canvas');
-  work.width = width;
-  work.height = height;
-  const ctx = work.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(canvas, 0, 0, width, height);
+  let src = canvas;
+  if (canvas.width !== width) {
+    // Scale-to-fit onto a width-correct working canvas (keeps aspect ratio).
+    const height = Math.max(1, Math.round(canvas.height * (width / canvas.width)));
+    src = whiteCanvas(width, height);
+    ctx2d(src).drawImage(canvas, 0, 0, width, height);
+  }
+  const H = src.height;
+  const d = ctx2d(src).getImageData(0, 0, width, H).data;
+  const thr = threshold * 1000;
+  const ys = Number(yScale) > 0 ? Number(yScale) : 1;
 
-  const { data } = ctx.getImageData(0, 0, width, height);
-  const raster = new Uint8Array(height * rowBytes);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      const a = data[i + 3];
-      // transparent counts as white/background
-      const lum = a < 128 ? 255 : 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      if (lum < threshold) raster[y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
+  if (Math.abs(ys - 1) < 1e-9) {
+    const raster = new Uint8Array(H * rowBytes);
+    for (let y = 0, i = 0, o = 0; y < H; y++) {
+      for (let xb = 0; xb < rowBytes; xb++, o++) {
+        let byte = 0;
+        for (let bit = 0x80; bit; bit >>= 1, i += 4) {
+          // transparent counts as white/background
+          if (d[i + 3] >= 128 && d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114 < thr) byte |= bit;
+        }
+        raster[o] = byte;
+      }
+    }
+    return { raster, height: H, width };
+  }
+
+  const mask = inkMask(d, width * H, threshold);
+  const outH = Math.max(1, Math.round(H * ys));
+  const inv = H / outH; // source rows per output row (exact, so the length is preserved)
+  const out = new Uint8Array(outH * width);
+  const cov = new Float32Array(width);
+  for (let j = 0; j < outH; j++) {
+    const y0 = j * inv, y1 = Math.min(H, (j + 1) * inv);
+    cov.fill(0);
+    for (let r = Math.floor(y0); r < y1; r++) {
+      const ov = Math.min(r + 1, y1) - Math.max(r, y0);
+      if (ov <= 0) continue;
+      const base = r * width;
+      for (let x = 0; x < width; x++) if (mask[base + x]) cov[x] += ov;
+    }
+    const need = 0.5 * (y1 - y0) - 1e-6;
+    const ob = j * width;
+    for (let x = 0; x < width; x++) if (cov[x] >= need) out[ob + x] = 1;
+  }
+  for (let r = 0; r < H; r++) { // survival pass
+    const j = Math.min(outH - 1, Math.floor((r + 0.5) / inv));
+    const base = r * width, ob = j * width;
+    for (let x = 0; x < width; x++) if (mask[base + x]) out[ob + x] = 1;
+  }
+  const raster = new Uint8Array(outH * rowBytes);
+  for (let j = 0, p = 0, o = 0; j < outH; j++) {
+    for (let xb = 0; xb < rowBytes; xb++, o++) {
+      let byte = 0;
+      for (let bit = 0x80; bit; bit >>= 1, p++) if (out[p]) byte |= bit;
+      raster[o] = byte;
     }
   }
-  return { raster, height, width };
+  return { raster, height: outH, width };
+}
+
+/**
+ * Proportion (row-scale) test slip, for printers whose raster rows don't
+ * advance the paper by exactly one across-dot. Compact 2-column grid: one
+ * square with an inscribed circle (~15.5 mm across at true scale) per
+ * candidate scale, a big letter inside and its scale under it. Shape k is
+ * pre-squashed vertically by scales[k], i.e. drawn as it would need to be IF
+ * that scale were the truth. Print it with yScale = 1 (no correction). On
+ * paper, the shape whose circle is ROUND (square is square) names the true
+ * row scale. Whole slip ≈ 30 mm of canvas = ≤ 60 mm of paper even on a
+ * double-height printer.
+ *
+ * UI: "Print proportion test" -> canvasToRaster(slip, rowBytes, 128, { yScale: 1 })
+ *     -> "Which letter's circle looks round?" [A 0.5] [B 0.67] [C 0.75] [D 1]
+ *     -> settings.rowScale = chosen scale, then every print uses
+ *        canvasToRaster(..., { yScale: settings.rowScale }).
+ * opts: { scales = [0.5, 0.67, 0.75, 1], dotsPerMm = W / 48 (A6/A6+ print
+ * 48 mm wide), diameterMm = 15.5 }. The returned canvas carries
+ * `.proportionLayout = [{ letter, scale, x, y, w, h }]` (square boxes, px).
+ */
+export function renderProportionTest(W, { scales = [0.5, 0.67, 0.75, 1], dotsPerMm = W / 48, diameterMm = 15.5 } = {}) {
+  const cols = 2;
+  const side = Math.round(diameterMm * dotsPerMm);
+  const gapY = Math.round(1.2 * dotsPerMm);
+  const cellW = W / cols;
+  const heights = scales.map((s) => Math.max(8, Math.round(side * s)));
+  const rowsH = [];
+  for (let i = 0; i < scales.length; i += cols) rowsH.push(Math.max(...heights.slice(i, i + cols)));
+  const H = gapY + rowsH.reduce((a, h) => a + h + gapY, 0);
+  const c = whiteCanvas(W, H);
+  const x = ctx2d(c);
+  x.fillStyle = '#000';
+  x.strokeStyle = '#000';
+  const lw = Math.max(2, Math.round(dotsPerMm * 0.35));
+  const layout = [];
+  let y = gapY;
+  rowsH.forEach((rowH, r) => {
+    for (let k = r * cols; k < Math.min(scales.length, (r + 1) * cols); k++) {
+      const s = scales[k], h = heights[k];
+      const letter = String.fromCharCode(65 + k);
+      const x0 = Math.round(cellW * (k % cols) + (cellW - side) / 2);
+      const y0 = y + Math.round((rowH - h) / 2);
+      x.lineWidth = lw;
+      x.strokeRect(x0 + lw / 2, y0 + lw / 2, side - lw, h - lw);
+      x.beginPath();
+      x.ellipse(x0 + side / 2, y0 + h / 2, side / 2 - lw * 1.5, Math.max(1, h / 2 - lw * 1.5 * s), 0, 0, Math.PI * 2);
+      x.stroke();
+      // big letter + scale, squashed like the shape so they read normally on paper
+      x.save();
+      x.translate(x0 + side / 2, y0 + h / 2);
+      x.scale(1, s);
+      x.textAlign = 'center';
+      x.textBaseline = 'alphabetic';
+      x.font = `bold ${Math.round(side * 0.42)}px Arial, Helvetica, sans-serif`;
+      x.fillText(letter, 0, side * 0.12);
+      x.font = `bold ${Math.round(side * 0.15)}px Arial, Helvetica, sans-serif`;
+      x.fillText(`×${s}`, 0, side * 0.3);
+      x.restore();
+      layout.push({ letter, scale: s, x: x0, y: y0, w: side, h });
+    }
+    y += rowH + gapY;
+  });
+  c.proportionLayout = layout;
+  return c;
+}
+
+/**
+ * Tear-gap calibration slip. Print it with NO feed after it (feedDots 0 — see
+ * layout.js CALIBRATION), then tear at the tear bar.
+ *
+ * It's a ruler measured from the LAST printed row (bottom of the canvas = 0 mm).
+ * Rows less than G mm from the end never get past the tear bar, so they stay in
+ * the printer; the lowest ruler mark left on the torn slip is G (in mm, to the
+ * next whole mm). Each mm has an underlined number sitting just ABOVE its line,
+ * staggered across 4 columns so every number is big (≈3.5 mm tall); multiples of
+ * 5 are white-on-black. A number whose underline survived is always complete.
+ *
+ * User instructions this implies (for the UI wizard):
+ *   Step 1 — "Print calibration slip": "Tap Print, wait for the printer to
+ *     stop, then tear the slip off against the serrated edge, exactly as you
+ *     would during the show."
+ *   Step 2 — "What number is at the torn edge?": "Look at the torn bottom edge of
+ *     the slip. Find the LOWEST number whose underline is still fully on the
+ *     slip (ignore numbers cut in half). Enter that number." -> tearGapMm.
+ *   Then: "Tap Feed & tear to clear the leftover ruler from the printer" (the
+ *     part below the tear is still inside; feed ≥ G + 5 mm and tear it away).
+ *   Sanity: if the slip shows the "0" line, the gap is 0 or the printer fed
+ *     extra paper by itself — enter 0 / re-check feed settings.
+ *
+ * opts: { maxMm = 40, dotsPerMm = 8, title }
+ */
+export function renderCalibration(printWidth, opts = {}) {
+  const { maxMm = 40, dotsPerMm = 8, title = 'TEAR-GAP CALIBRATION' } = opts;
+  const W = Math.round(printWidth);
+  const cols = 4;
+  const labelPx = 30;   // font size; digits ≈ 22 px ≈ 2.8 mm tall
+  const header = 96;
+  const headroom = Math.ceil(labelPx * 1.2) + 4;
+  const rulerLen = maxMm * dotsPerMm + 1;
+  const H = header + headroom + rulerLen;
+  const c = whiteCanvas(W, H);
+  const x = ctx2d(c);
+  x.fillStyle = '#000';
+  const rowOf = (mm) => H - 1 - Math.round(mm * dotsPerMm); // 0 mm = last printed row
+
+  // Header
+  x.textAlign = 'center';
+  x.textBaseline = 'top';
+  x.font = `bold ${Math.round(W * 0.07)}px Arial, Helvetica, sans-serif`;
+  x.fillText(title, W / 2, 6);
+  x.font = `bold ${Math.round(W * 0.042)}px Arial, Helvetica, sans-serif`;
+  x.fillText('Tear off. Find the lowest number whose', W / 2, 44);
+  x.fillText('underline is complete = tear gap in mm', W / 2, 66);
+
+  // Left ruler: spine + a tick every mm (longer at 5 / 10).
+  const rulerW = 44;
+  x.fillRect(0, rowOf(maxMm) - 1, 3, rulerLen + 1);
+  for (let mm = 0; mm <= maxMm; mm++) {
+    const len = mm % 10 === 0 ? rulerW : mm % 5 === 0 ? 30 : 16;
+    x.fillRect(0, rowOf(mm) - 1, len, 2);
+  }
+
+  // Staggered underlined labels.
+  const colX0 = rulerW + 8, colW = (W - colX0 - 4) / cols;
+  x.font = `bold ${labelPx}px Arial, Helvetica, sans-serif`;
+  x.textBaseline = 'alphabetic';
+  for (let mm = 0; mm <= maxMm; mm++) {
+    const y = rowOf(mm);
+    const cx = colX0 + colW * (mm % cols) + colW / 2;
+    const ux0 = Math.round(cx - colW / 2 + 3), uw = Math.round(colW - 6);
+    x.fillStyle = '#000';
+    x.fillRect(ux0, y - 2, uw, 3); // underline, its bottom row is exactly the mm row
+    const label = String(mm);
+    if (mm % 5 === 0) {
+      const bh = 27; // leaves a 2-row gap below the underline of the label above
+      x.fillRect(ux0, y - 2 - bh, uw, bh);
+      x.fillStyle = '#fff';
+    }
+    x.textAlign = 'center';
+    x.fillText(label, cx, y - 6);
+    x.fillStyle = '#000';
+  }
+  return c;
 }
 
 // A test pattern: borders, gradient bars and labelled text, to verify a printer
 // works and is set to the right width. Returns a canvas.
 export function renderTestPattern(width, label = 'TEST OK') {
   const height = Math.round(width * 0.55);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, height);
+  const canvas = whiteCanvas(width, height);
+  const ctx = ctx2d(canvas);
   ctx.fillStyle = '#000';
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#000';
