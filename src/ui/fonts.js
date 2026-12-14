@@ -20,6 +20,7 @@ let injected = false;
 export function initFonts(render) {
   if (Array.isArray(render?.FONT_CATALOG) && render.FONT_CATALOG.length) catalog = render.FONT_CATALOG;
   if (render?.DEFAULT_FONT_KEY) defaultKey = render.DEFAULT_FONT_KEY;
+  R = render || null;
   if (!injected) {
     injected = true;
     const css = catalog.filter((f) => f.file && f.cssFamily).map((f) => {
@@ -62,4 +63,43 @@ export function warmFont(render, key) {
     warmed.add(f.key);
     try { render.renderText('0', 384, { font: f.family, fontWeight: f.weight, style: 'sharpie', trim: true, paddingPct: 0 }); } catch { warmed.delete(f.key); }
   }, { timeout: 3000 }));
+}
+
+// ───────── Scripts (Hebrew) ─────────
+// render.js is adding FONT_CATALOG[i].scripts, detectScripts(text) and
+// fallbackFor(fontKey, script); all feature-detected here.
+export const HEBREW_RE = /[֐-׿יִ-ﭏ]/;
+export const hasHebrew = (text) => HEBREW_RE.test(String(text || ''));
+let R = null;
+export function bindRender(render) { R = render || null; }
+
+const isHebrewTag = (s) => /^(he|heb|hebr|hebrew)$/i.test(String(s));
+export function textScripts(text) {
+  if (R?.detectScripts) {
+    try {
+      const r = R.detectScripts(String(text || ''));
+      const list = r instanceof Set ? [...r] : Array.isArray(r) ? r : r && typeof r === 'object' ? Object.keys(r).filter((k) => r[k]) : [];
+      return list.map((s) => (isHebrewTag(s) ? 'hebrew' : String(s).toLowerCase()));
+    } catch { /* fall back */ }
+  }
+  const out = [];
+  if (hasHebrew(text)) out.push('hebrew');
+  if (/[A-Za-z]/.test(text || '')) out.push('latin');
+  return out;
+}
+// null = the catalog doesn't say yet.
+export function fontSupportsHebrew(f) {
+  if (!Array.isArray(f?.scripts)) return null;
+  return f.scripts.some(isHebrewTag);
+}
+// The face Hebrew letters fall back to when `f` has none.
+export function hebrewFallback(f) {
+  if (R?.fallbackFor) {
+    try {
+      const r = R.fallbackFor(f.key, 'hebrew') ?? R.fallbackFor(f.key, 'Hebr');
+      const fb = typeof r === 'string' ? catalog.find((c) => c.key === r) || { label: r } : r;
+      if (fb?.label) return fb;
+    } catch { /* fall back */ }
+  }
+  return catalog.find((c) => fontSupportsHebrew(c)) || null;
 }

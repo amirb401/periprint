@@ -34,7 +34,10 @@ Run: <code>npm run serve</code> → <code>http://localhost:8000/tests/render-har
 import {
   renderText, applyWeight, applyJitter, applyFaint, centerInk, composeSlip, inkBBox, canvasToRaster,
   renderCalibration, renderProportionTest, FONT_CATALOG, measureStrokeWidth, fontByKey, DEFAULT_FONT_KEY,
+  fontForGrapheme, fontHasGlyph, fallbackFor, detectScripts, HEBREW_FALLBACK_KEY,
 } from '../src/render.js';
+import { visualOrder, graphemes } from '../src/bidi.js';
+import { CHARSETS } from '../src/handwriting.js';
 import { renderHandwriting, normaliseSample, addSample, emptyGlyphSet, glyphSetBytes } from '../src/handwriting.js';
 import { computePageMargins, maxContentLenPx } from '../src/core/layout.js';
 import * as legacy from './render.legacy.js';
@@ -79,7 +82,8 @@ const centred = (name, c) => {
 const fits = (name, bb, sizePct, fixedDots) => {
   const crossBudget = W * sizePct / 100;
   const alongBudget = fixedDots ? fixedDots * (1 - 2 * PAD / 100) : Infinity;
-  return check(`${name} fit`, bb.w <= crossBudget + 1 && bb.h <= alongBudget + 1 && (bb.w >= crossBudget * 0.98 || bb.h >= alongBudget * 0.98),
+  // (very condensed faces in 'upright' can hit maxFont before the width: ink ≥ 900 px tall counts as filled)
+  return check(`${name} fit`, bb.w <= crossBudget + 1 && bb.h <= alongBudget + 1 && (bb.w >= crossBudget * 0.98 || bb.h >= alongBudget * 0.98 || bb.h >= 900),
     `across ${bb.w}/${crossBudget.toFixed(1)} along ${bb.h}/${alongBudget}`);
 };
 const samePixels = (a, b) => {
@@ -376,6 +380,137 @@ for (const f of FONT_CATALOG) {
   show(auto, 'marker default (67)', true, 'samples', 200);
 }
 
+
+// 11) Hebrew: visual order, per-grapheme fonts (never a system face), centring,
+//     and placement scatter (0/25/100) with no touching glyphs.
+{
+  // column-projection spans of the ink (one per glyph when glyphs don't touch)
+  const spansOf = (c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const col = (x) => { for (let y = 0; y < c.height; y++) if (d[(y * c.width + x) * 4] < 128) return true; return false; };
+    const out = []; let st = -1;
+    for (let x = 0; x <= c.width; x++) { const on = x < c.width && col(x); if (on && st < 0) st = x; if (!on && st >= 0) { out.push([st, x]); st = -1; } }
+    return out;
+  };
+  // normalised 24×24 bitmap of the ink in columns [x0,x1)
+  const sig = (c, x0, x1) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let y0 = c.height, y1 = -1;
+    for (let y = 0; y < c.height; y++) for (let x = x0; x < x1; x++) if (d[(y * c.width + x) * 4] < 128) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const N = 40;
+    const n = document.createElement('canvas'); n.width = n.height = N;
+    const nx = n.getContext('2d'); nx.fillStyle = '#fff'; nx.fillRect(0, 0, N, N);
+    nx.drawImage(c, x0, y0, x1 - x0, y1 - y0 + 1, 0, 0, N, N);
+    const nd = nx.getImageData(0, 0, N, N).data; const b = new Uint8Array(N * N);
+    for (let i = 0; i < N * N; i++) b[i] = nd[i * 4] < 160 ? 1 : 0;
+    return b;
+  };
+  const iou = (a, b) => { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; u += a[k] | b[k]; } return u ? i / u : 0; };
+  // identify each glyph of `word` (rendered with opts) against single-letter references
+  const readBack = (word, o) => {
+    const c = renderText(word, W, { orientation: 'upright', paddingPct: PAD, ...o });
+    const sp = spansOf(c);
+    const letters = [...new Set(graphemes(word).filter((g) => g.trim()))];
+    const refs = letters.map((g) => { const r = renderText(g, W, { orientation: 'upright', paddingPct: PAD, ...o }); const s2 = spansOf(r); return { g, b: sig(r, s2[0][0], s2[s2.length - 1][1]) }; });
+    const seq = sp.map(([x0, x1]) => { const b = sig(c, x0, x1); return refs.reduce((best, r) => (iou(b, r.b) > best.s ? { g: r.g, s: iou(b, r.b) } : best), { g: '?', s: -1 }).g; });
+    return { c, seq: seq.join('') };
+  };
+  const expectVisual = (word) => visualOrder(word).items.filter((x) => x.g.trim()).map((x) => x.glyph).join('');
+  const hebRows = [];
+  const styles = {
+    aligned: { scatter: 0, variation: 0, roughness: 0 },
+    sharpie: {},
+  };
+  // 'print' (run layout, glyphs may join): compare with the BROWSER's own bidi
+  // (ctx.direction + fillText of the logical text) as an independent oracle.
+  const inkNorm = (c) => {
+    const bb = inkBBox(c); const n = document.createElement('canvas'); n.width = 160; n.height = 48;
+    const x = n.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 48); x.drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, 160, 48);
+    const d = x.getImageData(0, 0, 160, 48).data; const b = new Uint8Array(160 * 48); for (let i = 0; i < b.length; i++) b[i] = d[i * 4] < 128 ? 1 : 0; return b;
+  };
+  const oracle = (word, family, weight, forceLogical) => {
+    const c = document.createElement('canvas'); c.width = 1600; c.height = 300;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1600, 300); x.fillStyle = '#000';
+    x.font = `${weight} 150px ${family.replace(/, cursive$/, '')}, "Gveret Levin"`;
+    x.direction = visualOrder(word).direction; x.textAlign = 'center';
+    x.fillText(forceLogical ? `\u202D${word}\u202C` : word, 800, 200);
+    return c;
+  };
+  for (const key of ['gveret', 'amatic', 'gloria']) {
+    const f = fontByKey(key);
+    for (const word of ['שלום', 'אהבה', 'חתול', 'LOVE אהבה', '7 אהבה']) {
+      for (const [sk, so] of Object.entries(styles)) {
+        const o = { font: f.family, fontWeight: f.weight, ...so };
+        const { c, seq } = readBack(word, o);
+        const want = expectVisual(word);
+        const ok = check(`hebrew order ${key}/${sk}/${word}`, seq === want, `read "${seq}" want "${want}" (logical "${word}")`);
+        if (sk === 'aligned') {
+          const pr = renderText(word, W, { orientation: 'upright', font: f.family, fontWeight: f.weight, style: 'print', paddingPct: PAD });
+          const mine = inkNorm(pr), good = inkNorm(oracle(word, f.family, f.weight, false)), bad = inkNorm(oracle(word, f.family, f.weight, true));
+          const sGood = iou(mine, good), sBad = iou(mine, bad);
+          const same = word === [...word].reverse().join('');
+          check(`hebrew order print ${key}/${word} vs browser bidi`, sGood > 0.5 && (same || sGood > sBad + 0.1), `iou ${sGood.toFixed(2)} vs logical-order ${sBad.toFixed(2)}`);
+          if (key === 'gveret' && word === 'שלום') show(pr, `print ${word} (iou ${sGood.toFixed(2)} vs ${sBad.toFixed(2)})`, true, 'hw', 150);
+        }
+        if (word === 'שלום' || !ok) show(c, `${key} ${sk} ${word} → ${seq}`, ok, 'hw', 150);
+        if (sk === 'sharpie' && key === 'gloria') hebRows.push(`${word}: read ${seq} (want ${want})`);
+        const e = centreErr(c);
+        check(`hebrew centred ${key}/${sk}/${word}`, Math.abs(e.dx) <= TOL && Math.abs(e.dy) <= TOL, JSON.stringify({ dx: e.dx, dy: e.dy }));
+      }
+      for (const orientation of ORIENTS) for (const [lk, fixedDots] of Object.entries(LENGTHS)) {
+        const c = renderText(word, W, { font: f.family, fontWeight: f.weight, orientation, fitLengthPx: fixedDots, paddingPct: PAD });
+        const e = centreErr(c);
+        check(`hebrew centred ${key}/${orientation}/${lk}/${word}`, Math.abs(e.dx) <= TOL && Math.abs(e.dy) <= TOL, JSON.stringify({ dx: e.dx, dy: e.dy }));
+      }
+    }
+  }
+  // per-grapheme faces: Hebrew never falls to a system font; Latin stays in the chosen face
+  const gl = fontByKey('gloria');
+  for (const g of graphemes('LOVE אהבה 7!')) {
+    if (!g.trim()) continue;
+    const used = fontForGrapheme(g, gl.family);
+    const heb = /[\u0590-\u05FF]/.test(g);
+    check(`face for "${g}" in Gloria`, heb ? used.key === HEBREW_FALLBACK_KEY : used.key === 'gloria', `got ${used.key}`);
+  }
+  check('clean (Arial) never draws Hebrew', fontForGrapheme('א', fontByKey('clean').family).key === HEBREW_FALLBACK_KEY, 'Arial used for Hebrew');
+  check('fallbackFor', fallbackFor('hebrew').key === 'gveret' && fallbackFor('latin').key === 'gloria', 'wrong fallback');
+  check('detectScripts', JSON.stringify(detectScripts('LOVE אהבה 7')) === '["hebrew","latin","digit"]', JSON.stringify(detectScripts('LOVE אהבה 7')));
+  // catalog script claims are true (measured glyph coverage with the real fonts)
+  for (const f of FONT_CATALOG.filter((x) => x.cssFamily)) {
+    const lacksHeb = [...CHARSETS.hebrew].filter((g) => !fontHasGlyph(f.cssFamily, g, f.weight));
+    if (f.scripts.includes('hebrew')) check(`${f.key} covers Hebrew`, lacksHeb.length === 0, `missing ${lacksHeb.join('')}`);
+    else check(`${f.key} truly lacks Hebrew (so fallback is needed)`, lacksHeb.length > 20, `has ${27 - lacksHeb.length} Hebrew glyphs`);
+    const lacksLat = [...(CHARSETS.latinUpper + CHARSETS.digits)].filter((g) => !fontHasGlyph(f.cssFamily, g, f.weight));
+    check(`${f.key} covers Latin+digits`, lacksLat.length === 0, `missing ${lacksLat.join('')}`);
+  }
+  check('niqqud word renders + centred', (() => { const c = renderText('שָׁלוֹם', W, { orientation: 'upright', font: gl.family }); const e = centreErr(c); return Math.abs(e.dx) <= TOL && Math.abs(e.dy) <= TOL; })(), 'off-centre');
+
+  // scatter: 0 / 25 / 100, Latin + Hebrew, sharpie + print: centred, deterministic, no touching glyphs
+  const scatterRows = [];
+  for (const [txt, key] of [['HELLO 1234', 'gloria'], ['שלום עולם', 'gveret'], ['אהבה 7', 'amatic']]) {
+    const f = fontByKey(key);
+    const nGlyphs = graphemes(txt).filter((g) => g.trim()).length;
+    for (const style of ['sharpie', 'print']) {
+      for (const scatter of [0, 25, 100]) {
+        for (const seedX of [1, 2, 3]) {
+          const o = { orientation: 'upright', font: f.family, fontWeight: f.weight, style, scatter, seed: seedX * 7919, paddingPct: PAD };
+          const c = renderText(txt, W, o);
+          const tag = `scatter ${scatter} ${style} ${key} "${txt}" seed ${seedX}`;
+          const e = centreErr(c);
+          check(`${tag} centred`, Math.abs(e.dx) <= TOL && Math.abs(e.dy) <= TOL, JSON.stringify({ dx: e.dx, dy: e.dy }));
+          if (scatter > 0 || style === 'sharpie') {
+            const n = spansOf(c).length;
+            check(`${tag} no touching glyphs`, n === nGlyphs, `${n} ink groups for ${nGlyphs} glyphs`);
+          }
+          if (seedX === 1) check(`${tag} deterministic`, samePixels(c, renderText(txt, W, o)), 'differs');
+          if (seedX === 1 && style === 'sharpie') { show(c, `scatter ${scatter} ${txt}`, true, 'samples', 200); }
+        }
+      }
+    }
+  }
+  rows.hebrew = hebRows;
+}
+
 const pct = (a, q) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1); };
 const fmt = (e) => e ? `dx ${e.dx.toFixed(1)}, dy ${e.dy.toFixed(1)}` : '-';
 const sample = rows.filter((r) => ['7', '1234', '12\n345'].includes(r.text));
@@ -387,6 +522,7 @@ const summary = [
   `canvasToRaster 384x${rows.raster.h}: ${rows.raster.tNew} ms (yScale 0.5: ${rows.raster.tHalf} ms) vs legacy ${rows.raster.tOld} ms`,
   'stroke width (sizePct 58, "1234", upright):', ...rows.stroke.map((r) => '  ' + r),
   `proportion test: ${rows.prop}`,
+  'hebrew read-back (gloria sharpie, Hebrew via Gveret fallback):', ...rows.hebrew.map((r) => '  ' + r),
   `jitter 100%: worst row-to-row step ${rows.jitter.worstStep}px, worst centre drift ${rows.jitter.worstDrift}px`,
   '',
   'legacy -> sharpie default (ink-centre offset, dynamic, pad 10%):',

@@ -42,6 +42,7 @@ async function boot() {
   if (engine.mock) document.documentElement.dataset.mock = engine.mock;
   initFonts(engine.render);
   preloadFont(settings.get('font'));
+  preloadFont('gveret'); // Hebrew fallback: must be ready whenever Hebrew is typed, whatever font is chosen
   warmFont(engine.render, settings.get('font'));
   settings.on('font', (k, v) => warmFont(engine.render, v));
   bindHandwriting(engine.handwriting);

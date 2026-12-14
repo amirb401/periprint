@@ -87,6 +87,7 @@ export function computePageMargins({
   tearGapDots = 0,
   feedDots = 0,
   minSlipLenPx = 0,
+  marginPx = null, // dynamic slips: absolute margin per end (dots); overrides padPct
 } = {}) {
   const content = clampInt(contentLenPx);
   const G = clampInt(tearGapDots);
@@ -110,7 +111,9 @@ export function computePageMargins({
     }
   } else {
     // Dynamic: margin is pad% of the whole slip -> content is (1−2pad) of it.
-    let m = pad > 0 ? Math.round((content * pad) / (1 - 2 * pad)) : 0;
+    let m = marginPx != null && marginPx >= 0
+      ? Math.round(marginPx)
+      : pad > 0 ? Math.round((content * pad) / (1 - 2 * pad)) : 0;
     const minLen = clampInt(minSlipLenPx);
     if (content + 2 * m < minLen) m = Math.ceil((minLen - content) / 2);
     m = Math.max(m, G, minFeed - G); // top can't be < G; honour a forced feed

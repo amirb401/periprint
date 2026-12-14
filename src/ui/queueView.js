@@ -35,7 +35,7 @@ export function renderQueue(listEl, jobs, { printerUp, onCancel, onReprint, limi
     if (!row) {
       row = h('li.job', { dataset: { id: job.id } },
         h('div.job__main',
-          h('div.job__label'),
+          h('div.job__label', { dir: 'auto' }),
           h('div.job__state', h('span.job__dot', { 'aria-hidden': 'true' }), h('span.job__word'), h('span.job__sub'))),
         h('div.job__actions'),
         h('div.job__bar', { 'aria-hidden': 'true' }, h('span')),
@@ -83,7 +83,7 @@ export function renderRemote(listEl, items, { limit = 0 } = {}) {
     const d = REMOTE_WORDS[it.status] || { word: it.status, sub: '', tone: 'mute' };
     listEl.append(h('li.job', { dataset: { id: it.id, tone: d.tone, status: it.status } },
       h('div.job__main',
-        h('div.job__label', it.label || 'Prediction'),
+        h('div.job__label', { dir: 'auto' }, it.label || 'Prediction'),
         h('div.job__state', h('span.job__dot', { 'aria-hidden': 'true' }), h('span.job__word', d.word), h('span.job__sub', d.sub || fmtTime(it.at)))),
     ));
   }

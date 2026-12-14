@@ -3,6 +3,7 @@
 // and calls onChange() whenever the content changes.
 import { h, icon } from './dom.js';
 import { SUITS } from './compose.js';
+import { hasHebrew } from './fonts.js';
 
 // ───────────────────────────── Text ──────────────────────────────────────────
 export function textInput({ onChange }) {
@@ -14,16 +15,26 @@ export function textInput({ onChange }) {
     autocomplete: 'off',
     autocapitalize: 'characters',
     spellcheck: false,
+    dir: 'auto',
     enterkeyhint: 'done',
     'aria-label': 'Prediction text',
   });
-  ta.addEventListener('input', () => onChange());
+  // Hebrew: lang follows the content and auto-capitalise is turned off so it
+  // can't fight the Hebrew keyboard (only switched between compositions).
+  const syncLang = () => {
+    const he = hasHebrew(ta.value);
+    if (he) ta.lang = 'he'; else ta.removeAttribute('lang');
+    const cap = he ? 'off' : 'characters';
+    if (ta.getAttribute('autocapitalize') !== cap) ta.setAttribute('autocapitalize', cap);
+  };
+  ta.addEventListener('input', (e) => { if (!e.isComposing) syncLang(); onChange(); });
+  ta.addEventListener('compositionend', syncLang);
   return {
     el: h('div.input.input--text', h('label.sr-only', { for: 'textInput' }, 'Prediction text'), ta),
     content: () => ({ kind: 'text', text: ta.value }),
-    clear: () => { ta.value = ''; onChange(); },
+    clear: () => { ta.value = ''; syncLang(); onChange(); },
     focus: () => ta.focus({ preventScroll: true }),
-    set: (c) => { ta.value = c.text || ''; onChange(); },
+    set: (c) => { ta.value = c.text || ''; syncLang(); onChange(); },
   };
 }
 

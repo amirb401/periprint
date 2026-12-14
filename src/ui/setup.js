@@ -5,7 +5,7 @@ import { field, seg, toggle, range, number, select, section } from './fields.js'
 import { diag, fmtTime } from './diagnostics.js';
 import { buzz, PATTERNS, hapticsSupported } from './haptics.js';
 import { modelSpec } from './compose.js';
-import { fontCatalog, fontById, preloadFont, strokeFor } from './fonts.js';
+import { fontCatalog, fontById, preloadFont, strokeFor, fontSupportsHebrew } from './fonts.js';
 import { glyphSet, onGlyphs, setSize } from './handwriting.js';
 import { qrSvg } from './qr.js';
 import { openCalibration, openProportionCalibration } from './calibration.js';
@@ -155,7 +155,9 @@ export function createSetup(ctl) {
       'Big sideways turns the prediction a quarter turn so it fills the paper. Upright reads straight off the strip but is smaller.'),
     field('Length', seg('dynamicLength', [{ value: true, label: 'Fit the text' }, { value: false, label: 'Fixed length' }], { label: 'Length' })),
     dynField, fixField,
-    field('Blank margin at each end', range('padPct', { min: 0, max: 30, step: 1, fmt: (v) => `${v}%` })),
+    field('Blank margin at each end', range('marginMm', { min: 0, max: 30, step: 1, fmt: (v) => `${v} mm` }),
+      'For fit-the-text slips. The start can never be shorter than the tear gap: that paper is already blank when you tear.'),
+    field('Margin on fixed-length slips', range('padPct', { min: 0, max: 30, step: 1, fmt: (v) => `${v}%` })),
     field('Extra paper feed', range('feedMm', { min: 0, max: 40, step: 1, fmt: (v) => (v ? `${v} mm` : 'None') }), 'Normally zero: the feed is worked out from the tear gap so the slip comes out centred.'),
     h('div.field.tear',
       h('div.tear__row', h('span.field__label', 'Tear gap'), tearOut),
@@ -175,7 +177,8 @@ export function createSetup(ctl) {
     fontGrid.replaceChildren(...fontCatalog().map((f) => h('button.font-opt', {
       type: 'button', role: 'radio', 'aria-checked': String(f.key === active), 'aria-label': f.label,
       on: { click: () => { preloadFont(f.key); settings.patch({ font: f.key, strokePct: null }); } }, // new font = its own pen default
-    }, h('span.font-opt__sample', { style: { fontFamily: f.family, fontWeight: f.weight } }, '7 ♥ LOVE'), h('span.font-opt__name', f.label))));
+    }, h('span.font-opt__sample', { style: { fontFamily: f.family, fontWeight: f.weight } }, fontSupportsHebrew(f) && !f.scripts.some((x) => /^lat/i.test(x)) ? 'אהבה 7' : '7 ♥ LOVE'),
+      h('span.font-opt__name', f.label, fontSupportsHebrew(f) ? [' ', h('span.he-badge', { lang: 'he', dir: 'rtl', title: 'Has Hebrew letters' }, 'עברית')] : null))));
     // Each face has a size that suits it; offer it rather than forcing it.
     const rec = fontById(settings.get('font')).recommendedSizePct;
     sizeTip.hidden = !rec || rec === settings.get('sizePct');
@@ -203,6 +206,7 @@ export function createSetup(ctl) {
   settings.on(['strokePct', 'font'], paintStroke);
   strokeHint = h('span');
   strokeReset = h('button.link-btn', { type: 'button', on: { click: () => settings.set('strokePct', null) } }, 'Use font default');
+  const scatterFmt = (v) => (v === 0 ? 'Off' : v <= 30 ? 'Light' : v <= 60 ? 'Natural' : 'Messy');
   const strokeSlider = h('div', h('div.range-wrap', strokeIn, strokeOut), h('p.field__hint', strokeHint, ' ', strokeReset));
   paintStroke();
   const hwNote = h('p.field__hint');
@@ -229,6 +233,8 @@ export function createSetup(ctl) {
       'Sharpie looks hand-written with a felt-tip: every letter slightly different. Print is clean type.'),
     field('Size', range('sizePct', { min: 20, max: 92, step: 1, fmt: (v) => `${v}%` }), 'How much of the paper width the writing fills.'),
     field('Pen thickness', strokeSlider),
+    field('Alignment scatter', range('scatter', { min: 0, max: 100, step: 5, fmt: scatterFmt }), 'Letters sit slightly off-line, like a hand-written note.'),
+    field('Tilt', range('tiltDeg', { min: 0, max: 8, step: 0.5, fmt: (v) => (Number(v) > 0 ? `${v}°` : 'Off') }), 'The whole line sits at a slight angle (up or down, varies per slip).'),
     field('Font', fontGrid),
     sizeTip,
     h('div.field', h('span.field__label', 'My handwriting'), hwNote,

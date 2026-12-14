@@ -11,7 +11,7 @@
 //  - A new sw.js version precaches its own set and waits; the page offers the
 //    same banner, and it takes over on next launch.
 //  - /relay* (WebSocket + ping) and cross-origin requests: network only.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const PREFIX = 'periprint-';
 const META = `${PREFIX}meta`;
 const REQUIRED = [
@@ -23,6 +23,7 @@ const REQUIRED = [
   './src/app.js',
   './src/protocol.js',
   './src/render.js',
+  './src/bidi.js',
   './src/handwriting.js',
   './src/core/layout.js',
   './src/core/store.js',
@@ -64,6 +65,8 @@ const OPTIONAL = [
   './fonts/Kalam-Bold.ttf',
   './fonts/GochiHand-Regular.ttf',
   './fonts/GloriaHallelujah.ttf',
+  './fonts/GveretLevin-Regular.ttf',
+  './fonts/AmaticSC-Bold.ttf',
 ];
 const FETCH_TIMEOUT_MS = 10000;
 

@@ -4,7 +4,7 @@ import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { composeSlip, isEmpty, fontReady, printWidth, modelSpec, usesHandwriting, handwritingGaps, contentLabel } from './compose.js';
 import { glyphSet, onGlyphs } from './handwriting.js';
-import { preloadFont } from './fonts.js';
+import { preloadFont, fontById, textScripts, fontSupportsHebrew, hebrewFallback } from './fonts.js';
 import { textInput, numberPad, cardPicker, drawPad } from './inputs.js';
 import { createSlip } from './preview.js';
 import { renderQueue, renderRemote } from './queueView.js';
@@ -114,7 +114,8 @@ export function createStage(ctl, { goto }) {
   const hwBtns = [['mine', 'Mine'], ['font', 'Font']].map(([v, l]) => h('button.seg__btn', {
     type: 'button', dataset: { value: v }, 'aria-pressed': 'false', on: { click: () => settings.set('handwriting', v) },
   }, l));
-  const hwGap = h('p.hw-gap', { hidden: true });
+  const hwGap = h('p.hw-gap', { hidden: true, dir: 'auto' });
+  const scriptNote = h('p.script-note', { hidden: true });
   const hwRow = h('div.hw-row', { hidden: true },
     h('span.hw-row__label', 'Handwriting'), h('div.seg.seg--sm', { role: 'group', 'aria-label': 'Handwriting' }, hwBtns));
   function paintHw() {
@@ -126,6 +127,13 @@ export function createStage(ctl, { goto }) {
     const gaps = !hwRow.hidden && usesHandwriting(content, settings.all()) ? handwritingGaps(contentLabel(content)) : [];
     hwGap.hidden = !gaps.length;
     if (gaps.length) hwGap.textContent = `Not in your handwriting yet: ${gaps.join(' ')}. Those print in the font.`;
+    // Hebrew typed but the chosen font has no Hebrew letters: say which face prints them.
+    const text = content?.kind === 'text' ? content.text : '';
+    const f = fontById(settings.get('font'));
+    const needs = textScripts(text).includes('hebrew') && fontSupportsHebrew(f) !== true && !(usesHandwriting(content, settings.all()) && !gaps.length);
+    const fb = needs ? hebrewFallback(f) : null;
+    scriptNote.hidden = !needs || (fontSupportsHebrew(f) == null && !fb);
+    if (!scriptNote.hidden) scriptNote.textContent = fb ? `Hebrew letters use ${fb.label}.` : 'This font has no Hebrew letters; they print in a fallback face.';
   }
 
   function setMode(key) {
@@ -249,7 +257,7 @@ export function createStage(ctl, { goto }) {
   }
 
   // ───────── layout ─────────
-  const scroll = h('div.stage__scroll', modeBar, inputHost, hwRow, hwGap, slipArea, queue);
+  const scroll = h('div.stage__scroll', modeBar, inputHost, hwRow, hwGap, scriptNote, slipArea, queue);
   const root = h('main.screen.stage#screen-stage', { 'aria-label': 'Stage' }, status, scroll);
 
   ctl.addEventListener('change', (e) => {
@@ -258,10 +266,10 @@ export function createStage(ctl, { goto }) {
     if (w === 'jobs' || w === 'remote') { paintQueue(); paintSend(); }
   });
   settings.on(['font'], async () => { preloadFont(settings.get('font')); await fontReady(settings.get('font')); schedulePreview(); });
-  settings.on(['handwriting'], () => { paintHw(); schedulePreview(); });
+  settings.on(['handwriting', 'font'], () => { paintHw(); schedulePreview(); });
   onGlyphs(() => { paintHw(); schedulePreview(); });
   settings.on(['orientation', 'model', 'printerType'], () => { inputs.draw.resize(); schedulePreview(); });
-  settings.on(['style', 'sizePct', 'strokePct', 'rowScale', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'tearGapMm'], schedulePreview);
+  settings.on(['style', 'sizePct', 'strokePct', 'scatter', 'tiltDeg', 'marginMm', 'rowScale', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'tearGapMm'], schedulePreview);
   settings.on(['role', 'relayRoom', 'batteryMin', 'dim'], () => { paintStatus(); paintQueue(); });
 
   setMode(settings.get('inputMode'));

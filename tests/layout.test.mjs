@@ -152,3 +152,13 @@ test('helpers and constants', () => {
   assert.equal(mmToDots(12.5), 100);
   assert.equal(CALIBRATION.feedDots, 0);
 });
+
+test('absolute marginPx overrides padPct for dynamic slips, never below the tear gap', () => {
+  const a = computePageMargins({ contentLenPx: 1000, padPct: 18, marginPx: 60, tearGapDots: 96 });
+  assert.equal(a.topMarginPx, 96);          // start limited by the tear gap
+  assert.equal(a.bottomMarginPx, 96);       // kept even with the start
+  const b = computePageMargins({ contentLenPx: 1000, padPct: 18, marginPx: 150, tearGapDots: 96 });
+  assert.equal(b.topMarginPx, 150);
+  assert.equal(b.bottomMarginPx, 150);
+  assert.equal(b.slipLenPx, 1300);
+});

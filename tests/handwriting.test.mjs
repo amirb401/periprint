@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normaliseSample, composeHandwriting, missingChars, addSample, emptyGlyphSet, glyphSetBytes, rdp, BASELINE, CAPLINE,
+  normaliseSample, composeHandwriting, missingChars, addSample, emptyGlyphSet, glyphSetBytes, rdp, BASELINE, CAPLINE, CHARSETS,
 } from '../src/handwriting.js';
 
 // A fake finger recording: dense, slightly noisy polyline strokes on a 300×300
@@ -148,4 +148,89 @@ test('compose: unknown chars become fallbacks inside the bbox and are reported',
   const allMissing = composeHandwriting('??', emptyGlyphSet(), {});
   assert.equal(allMissing.fallbacks.length, 2);
   assert.ok(allMissing.bbox);
+});
+
+// One distinct, recognisable sample per char: a vertical bar whose x-width
+// encodes the char index, so glyph order can be read back from the strokes.
+function idSet(chars) {
+  let set = emptyGlyphSet();
+  [...chars].forEach((ch, i) => {
+    set = addSample(set, ch, { w: 0.1 + i * 0.01, strokes: [[[0, 0.1], [0, 0.8]], [[0, 0.8], [0.1 + i * 0.01, 0.8]]] });
+  });
+  return set;
+}
+const glyphWidths = (r) => {
+  // strokes come in pairs per glyph; second stroke is the horizontal foot
+  const out = [];
+  for (let i = 1; i < r.strokes.length; i += 2) {
+    const f = r.strokes[i];
+    out.push(Math.round((Math.abs(f[1][0] - f[0][0])) * 100));
+  }
+  return out;
+};
+
+test('CHARSETS: Hebrew includes all 27 letters incl. final forms as distinct keys', () => {
+  assert.equal([...CHARSETS.hebrew].length, 27);
+  for (const f of 'ךםןףץ') assert.ok(CHARSETS.hebrew.includes(f));
+  assert.equal(CHARSETS.digits, '0123456789');
+  assert.equal(CHARSETS.latinUpper.length, 26);
+});
+
+test('compose: Hebrew is laid out in visual order (right-to-left reading)', () => {
+  const chars = 'שלוםאהב';
+  const set = idSet(chars);
+  const r = composeHandwriting('שלום', set, { seed: 1, scatter: 0, variation: 0 });
+  // leftmost glyph first: ם ו ל ש
+  assert.deepEqual(glyphWidths(r), ['ם', 'ו', 'ל', 'ש'].map((c) => 10 + chars.indexOf(c)));
+  const mixed = composeHandwriting('7 אהב', idSet('7אהב'), { seed: 1, scatter: 0, variation: 0 });
+  // RTL paragraph: "בהא 7" visually -> ב ה א then 7 at the right end
+  assert.deepEqual(glyphWidths(mixed), ['ב', 'ה', 'א', '7'].map((c) => 10 + '7אהב'.indexOf(c)));
+});
+
+test('compose: final forms are separate keys; niqqud falls back to the base letter', () => {
+  const set = idSet('מם');
+  const r = composeHandwriting('מם', set, { seed: 1, scatter: 0, variation: 0 });
+  assert.deepEqual(glyphWidths(r), [11, 10]); // visual: ם then מ
+  assert.deepEqual(missingChars('שָׁלוֹם', idSet('שלום')), []);
+  assert.deepEqual(missingChars('שָׁלוֹם ך', idSet('שלום')), ['ך']);
+  assert.deepEqual(missingChars('(א)', idSet('א(')), []); // ')' mirrors a recorded '('
+});
+
+test('compose: scatter 0 + variation 0 is perfectly aligned; scatter moves glyphs deterministically', () => {
+  const set = fullSet('1234567', 2);
+  const flat = composeHandwriting('1234567', set, { seed: 9, scatter: 0, variation: 0 });
+  const bottoms = [];
+  for (let i = 0; i < flat.strokes.length; i++) bottoms.push(Math.max(...flat.strokes[i].map((p) => p[1])));
+  assert.ok(Math.max(...bottoms) - BASELINE < 0.02);
+  const a = composeHandwriting('1234567', set, { seed: 9, scatter: 100 });
+  const b = composeHandwriting('1234567', set, { seed: 9, scatter: 100 });
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.strokes, flat.strokes);
+});
+
+test('compose: neighbouring glyphs never overlap, at any scatter, LTR and RTL', () => {
+  const set = fullSet('0123456789', 3);
+  let hset = emptyGlyphSet();
+  for (const ch of 'אבגדהוזחטי') for (let v = 0; v < 3; v++) hset = addSample(hset, ch, normaliseSample(fakeRecording(String.fromCharCode(48 + 'אבגדהוזחטי'.indexOf(ch)), v), { width: 300, height: 300 }));
+  for (const [txt, gs] of [['0123456789', set], ['אבגדהוזחטי', hset]]) {
+    for (const scatter of [0, 25, 100]) {
+      for (let seed = 1; seed <= 15; seed++) {
+        const r = composeHandwriting(txt, gs, { seed, scatter, letterSpacing: 0.1 });
+        // group strokes into glyphs by the gaps in sorted x-extents
+        const boxes = [];
+        let i = 0;
+        // compose emits a glyph's strokes consecutively; rebuild glyph boxes from the samples' stroke counts
+        const visual = /[\u0590-\u05FF]/.test(txt) ? [...txt].reverse() : [...txt]; // strokes are emitted in visual order
+        for (const it of visual.map((c) => gs.glyphs[c][0].strokes.length)) {
+          const st = r.strokes.slice(i, i + it); i += it;
+          const xs = st.flat().map((p) => p[0]);
+          boxes.push([Math.min(...xs), Math.max(...xs)]);
+        }
+        boxes.sort((p, q) => p[0] - q[0]);
+        for (let k = 1; k < boxes.length; k++) {
+          assert.ok(boxes[k][0] - boxes[k - 1][1] >= 0.05 - 1e-9, `${txt} scatter ${scatter} seed ${seed}: gap ${(boxes[k][0] - boxes[k - 1][1]).toFixed(3)}`);
+        }
+      }
+    }
+  }
 });

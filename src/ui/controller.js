@@ -642,7 +642,7 @@ async function contentFromSrc(src, W) {
   if (src.kind === 'text') return { kind: 'text', text: src.text };
   return null;
 }
-const LOOK_KEYS = ['style', 'sizePct', 'strokePct', 'font', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'handwriting', 'orientation', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'concentration'];
+const LOOK_KEYS = ['style', 'sizePct', 'strokePct', 'scatter', 'tiltDeg', 'font', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'handwriting', 'orientation', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'concentration'];
 function lookSnapshot(s) { const o = {}; for (const k of LOOK_KEYS) o[k] = s[k]; return o; }
 
 // Proportion test: four circles, each pre-squashed for a candidate rows-per-px.

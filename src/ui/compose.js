@@ -97,8 +97,9 @@ export function composeSlip(content, s, engine) {
     }
     const text = content.kind === 'card' ? cardText(content) : content.text.trim();
     // Same seed for preview and print: derived from content + look settings.
-    const seed = hashStr(`${content.kind}|${text}|${s.font}|${style}|${s.handwriting}|${s.orientation}`);
-    const sizePct = Number(s.sizePct) || 58;
+    const seed = hashStr(`${content.kind}|${text}|${s.font}|${style}|${s.handwriting}|${s.orientation}|${s.scatter}|${s.tiltDeg}`);
+    const scatter = Math.max(0, Math.min(100, Number(s.scatter ?? 25)));
+    const sizePct = Number(s.sizePct) || 30;
     const strokePct = strokeFor(s);
     const fit = modern
       ? { orientation: s.orientation, fitLengthPx: usable, paddingPct: 0, trim: true }
@@ -106,12 +107,12 @@ export function composeSlip(content, s, engine) {
     let hw = false;
     if (!done && usesHandwriting(content, s)) {
       try {
-        c = renderHandwriting(text, W, glyphSet(), { ...fit, sizePct, seed, strokePct, penMm: 1.2, dotsPerMm: DPM, roughness: 0.35 });
+        c = renderHandwriting(text, W, glyphSet(), { ...fit, sizePct, seed, strokePct, scatter, tiltDeg: Number(s.tiltDeg ?? 3), penMm: 1.2, dotsPerMm: DPM, roughness: 0.35 });
         hw = true;
         done = !!c;
       } catch (e) { console.warn('handwriting failed', e); done = false; }
     }
-    if (!done) c = R.renderText(text, W, { ...fit, font, fontWeight: f.weight, style, sizePct, seed, strokePct });
+    if (!done) c = R.renderText(text, W, { ...fit, font, fontWeight: f.weight, style, sizePct, seed, strokePct, scatter, tiltDeg: Number(s.tiltDeg ?? 3) });
     void hw; // pen thickness = strokePct (render), not applyWeight
   }
 
@@ -126,6 +127,7 @@ export function composeSlip(content, s, engine) {
     c = R.centerInk(c);
     const m = L.computePageMargins({
       contentLenPx: c.height, pageLenPx: fixedDots, padPct, tearGapDots: G, feedDots: feedMin,
+      marginPx: fixedDots ? null : Math.round((s.marginMm ?? 5) * DPM),
       minSlipLenPx: s.dynamicLength ? Math.round(s.pageMm * DPM) : 0,
     });
     return {

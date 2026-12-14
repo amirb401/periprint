@@ -27,27 +27,98 @@
 //               + buildJob(..., { feed: m.feedDots })    // feed stays in feed units = layout px
 // Drawings: c = centerInk(drawCanvas, { fit: true, fitLenPx: usable }) then the same margins step.
 
+import { visualOrder, scriptOf } from './bidi.js';
+
 /**
  * Fonts the UI can offer. Build the picker and @font-face rules from this:
- *   @font-face { font-family: <family's first name>; src: url(<file>); font-weight: <faceWeight ?? weight>; }
+ *   @font-face { font-family: <cssFamily>; src: url(<file>); font-weight: <faceWeight ?? weight>; }
  * and pass { font: family, fontWeight: weight } to renderText. `file` null =
  * system font. recommendedSizePct = a good sizePct default for that face
  * (they differ in how much ink a glyph has); defaultStrokePct = the strokePct
  * that face should get by default (renderText applies it automatically when
- * `font` is a catalog family and no strokePct is passed). Default face:
- * DEFAULT_FONT_KEY. Licences: fonts/<Name>-OFL.txt.
+ * `font` is a catalog family and no strokePct is passed). `scripts` = which
+ * scripts the face really covers ('latin' includes digits/punctuation).
+ * Default face: DEFAULT_FONT_KEY; Hebrew fallback: HEBREW_FALLBACK_KEY.
+ * Licences: fonts/<Name>-OFL.txt.
+ *
+ * Per-grapheme fallback: any grapheme whose script the selected face doesn't
+ * cover is drawn with fallbackFor(script) — Gveret Levin for Hebrew, Gloria for
+ * Latin — never a system font. So "LOVE אהבה" in Gloria = Gloria + Gveret.
  */
 export const FONT_CATALOG = Object.freeze([
-  { key: 'marker', label: 'Permanent Marker', family: '"Permanent Marker", cursive', cssFamily: 'Permanent Marker', file: 'fonts/PermanentMarker.ttf', weight: '400', recommendedSizePct: 56, defaultStrokePct: 67 },
-  { key: 'kalam', label: 'Kalam (felt tip)', family: '"Kalam", cursive', cssFamily: 'Kalam', file: 'fonts/Kalam-Bold.ttf', weight: '700', recommendedSizePct: 58, defaultStrokePct: 75 },
-  { key: 'gloria', label: 'Gloria Hallelujah', family: '"Gloria Hallelujah", cursive', cssFamily: 'Gloria Hallelujah', file: 'fonts/GloriaHallelujah.ttf', weight: '400', recommendedSizePct: 58, defaultStrokePct: 100 },
-  { key: 'gochi', label: 'Gochi Hand', family: '"Gochi Hand", cursive', cssFamily: 'Gochi Hand', file: 'fonts/GochiHand-Regular.ttf', weight: '400', recommendedSizePct: 55, defaultStrokePct: 100 },
-  { key: 'caveat', label: 'Caveat', family: '"Caveat", cursive', cssFamily: 'Caveat', file: 'fonts/Caveat.ttf', weight: '700', faceWeight: '400 700', recommendedSizePct: 62, defaultStrokePct: 100 },
-  { key: 'clean', label: 'Clean (Arial)', family: 'Arial, Helvetica, sans-serif', cssFamily: null, file: null, weight: '700', recommendedSizePct: 58, defaultStrokePct: 100 },
-].map(Object.freeze));
+  { key: 'gloria', label: 'Gloria Hallelujah', family: '"Gloria Hallelujah", cursive', cssFamily: 'Gloria Hallelujah', file: 'fonts/GloriaHallelujah.ttf', weight: '400', recommendedSizePct: 29, defaultStrokePct: 100, scripts: ['latin'] },
+  { key: 'gveret', label: 'Gveret Levin (עברית)', family: '"Gveret Levin", cursive', cssFamily: 'Gveret Levin', file: 'fonts/GveretLevin-Regular.ttf', weight: '400', recommendedSizePct: 29, defaultStrokePct: 100, scripts: ['hebrew', 'latin'] },
+  { key: 'amatic', label: 'Amatic SC Bold (עברית)', family: '"Amatic SC", cursive', cssFamily: 'Amatic SC', file: 'fonts/AmaticSC-Bold.ttf', weight: '700', recommendedSizePct: 33, defaultStrokePct: 140, scripts: ['hebrew', 'latin'] },
+  { key: 'marker', label: 'Permanent Marker', family: '"Permanent Marker", cursive', cssFamily: 'Permanent Marker', file: 'fonts/PermanentMarker.ttf', weight: '400', recommendedSizePct: 28, defaultStrokePct: 67, scripts: ['latin'] },
+  { key: 'kalam', label: 'Kalam (felt tip)', family: '"Kalam", cursive', cssFamily: 'Kalam', file: 'fonts/Kalam-Bold.ttf', weight: '700', recommendedSizePct: 29, defaultStrokePct: 75, scripts: ['latin'] },
+  { key: 'gochi', label: 'Gochi Hand', family: '"Gochi Hand", cursive', cssFamily: 'Gochi Hand', file: 'fonts/GochiHand-Regular.ttf', weight: '400', recommendedSizePct: 28, defaultStrokePct: 100, scripts: ['latin'] },
+  { key: 'caveat', label: 'Caveat', family: '"Caveat", cursive', cssFamily: 'Caveat', file: 'fonts/Caveat.ttf', weight: '700', faceWeight: '400 700', recommendedSizePct: 31, defaultStrokePct: 100, scripts: ['latin'] },
+  // Arial has Hebrew on most systems, but it's exactly the "printed" look we avoid: Latin only here.
+  { key: 'clean', label: 'Clean (Arial)', family: 'Arial, Helvetica, sans-serif', cssFamily: null, file: null, weight: '700', recommendedSizePct: 29, defaultStrokePct: 100, scripts: ['latin'] },
+].map((f) => Object.freeze({ ...f, scripts: Object.freeze(f.scripts) })));
 export const DEFAULT_FONT_KEY = 'gloria';
+export const HEBREW_FALLBACK_KEY = 'gveret';
 export const fontByKey = (key) => FONT_CATALOG.find((f) => f.key === key) || FONT_CATALOG.find((f) => f.key === DEFAULT_FONT_KEY);
 const catalogByFamily = (family) => FONT_CATALOG.find((f) => f.family === family);
+export { detectScripts, scriptOf, visualOrder, graphemes } from './bidi.js';
+
+/** Catalog face used for graphemes of `script` the selected face lacks (null = none bundled). */
+export function fallbackFor(script) {
+  if (script === 'hebrew') return fontByKey(HEBREW_FALLBACK_KEY);
+  if (script === 'latin' || script === 'digit' || script === 'common') return fontByKey(DEFAULT_FONT_KEY);
+  return null;
+}
+
+const firstFamily = (family) => String(family || '').split(',')[0].trim().replace(/^["']|["']$/g, '');
+/**
+ * Does the (loaded) font `cssFamily` itself contain a glyph for `grapheme`?
+ * Measured: the grapheme is drawn with "<family>, <probe>" for several very
+ * different probe fallbacks; identical metrics => the family supplied it.
+ * Cached; the cache is cleared when web fonts finish loading.
+ */
+export function fontHasGlyph(cssFamily, grapheme, weight = '400') {
+  const key = `\u0002${weight}|${cssFamily}|${grapheme}`;
+  const hit = measureCache.get(key);
+  if (hit !== undefined) return hit;
+  const probe = ctx2d(makeCanvas(1, 1));
+  const sig = (fb) => {
+    probe.font = `${weight} 64px "${cssFamily}", ${fb}`;
+    const m = probe.measureText(grapheme);
+    return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent]
+      .map((v) => Math.round((v || 0) * 10)).join(',');
+  };
+  const probes = ['monospace', 'serif', '"Gveret Levin"', '"Amatic SC"', '"Gloria Hallelujah"'];
+  const sigs = probes.map(sig);
+  const has = sigs.every((s) => s === sigs[0]);
+  measureCache.set(key, has);
+  return has;
+}
+
+/**
+ * The face that will draw `grapheme` when `family` is selected: the catalog
+ * entry itself if it covers the grapheme's script, else fallbackFor(script).
+ * Digits/punctuation/spaces stay in the selected face. For non-catalog families
+ * the glyph is tested with fontHasGlyph. Returns a catalog entry or
+ * { key: null, family } for a custom family.
+ */
+export function fontForGrapheme(grapheme, family) {
+  const primary = catalogByFamily(family);
+  const script = scriptOf(grapheme);
+  if (script === 'common' || script === 'digit') return primary || { key: null, family };
+  if (primary) return primary.scripts.includes(script) ? primary : (fallbackFor(script) || primary);
+  if (fontHasGlyph(firstFamily(family), grapheme)) return { key: null, family };
+  return fallbackFor(script) || { key: null, family };
+}
+const faceFor = (g, fontCss) => {
+  const e = fontForGrapheme(g, fontCss.family);
+  return e.key && e.family !== fontCss.family ? { weight: e.weight, family: e.family } : fontCss;
+};
+// Visual-order items for one line with the face each grapheme is drawn in.
+function lineItems(line, fontCss, direction) {
+  return visualOrder(line, { direction }).items.map((it) => ({
+    glyph: it.glyph, rtl: it.rtl, space: !it.g.trim(), face: faceFor(it.g, fontCss),
+  }));
+}
 
 const DEFAULT_SIDE_MARGIN_PCT = 4; // each side, across the 384-px width
 const MEASURE_PX = 96;             // font size of the cached measuring pass
@@ -161,25 +232,37 @@ function offsetOutline(c, drawOutline, delta) {
 // { canvas (cropped ink, black on transparent), left, top } where left/top are
 // the crop's offset from the pen origin (left edge of text, alphabetic
 // baseline), or null for an all-blank line.
+// The line is laid out in bidi VISUAL order (src/bidi.js) as runs of graphemes
+// sharing a face (per-grapheme font fallback); each run is drawn wrapped in
+// LRO…PDF so the browser doesn't re-apply bidi to it. Runs keep kerning.
 // fontCss = { weight, family } — the CSS shorthand needs weight BEFORE size.
 // `em` (optional): this line's ink box from the measuring pass, used to size a
-// tight scratch canvas (much less to clear and scan at full size). If the ink
-// touches the scratch edge the hint was wrong and we redo it generously.
+// tight scratch canvas. If the ink touches the scratch edge we redo it generously.
 // `delta`: stroke offset in px per side (see offsetOutline).
-function rasterLine(line, fontCss, px, em = null, delta = 0) {
-  const font = `${fontCss.weight} ${px}px ${fontCss.family}`;
+function rasterLine(line, fontCss, px, em = null, delta = 0, direction = 'auto') {
+  const items = lineItems(line, fontCss, direction);
+  const runs = [];
+  for (const it of items) {
+    const f = `${it.face.weight} ${px}px ${it.face.family}`;
+    const last = runs[runs.length - 1];
+    if (last && last.font === f) last.text += it.glyph; else runs.push({ font: f, text: it.glyph });
+  }
   const grow = Math.ceil(Math.max(0, delta)) + 1;
+  const paint = (ox, oy) => (k, lw = 0) => {
+    k.textAlign = 'left'; k.textBaseline = 'alphabetic'; k.fillStyle = '#000';
+    let x = ox;
+    for (const r of runs) {
+      k.font = r.font;
+      const t = `\u202D${r.text}\u202C`;
+      if (lw) { k.lineWidth = lw; k.strokeText(t, x, oy); } else k.fillText(t, x, oy);
+      x += k.measureText(t).width;
+    }
+    return x - ox;
+  };
   const render = (c, ox, oy) => {
-    const x = ctx2d(c);
-    x.font = font;
-    x.fillStyle = '#000';
-    x.textAlign = 'left';
-    x.textBaseline = 'alphabetic';
-    x.fillText(line, ox, oy);
-    offsetOutline(c, (k, lw) => {
-      k.font = font; k.textAlign = 'left'; k.textBaseline = 'alphabetic'; k.lineWidth = lw;
-      k.strokeText(line, ox, oy);
-    }, delta);
+    const p = paint(ox, oy);
+    p(ctx2d(c));
+    offsetOutline(c, p, delta);
   };
   if (em) {
     const mg = Math.ceil(px * 0.06) + 4 + grow;
@@ -193,9 +276,7 @@ function rasterLine(line, fontCss, px, em = null, delta = 0) {
       return { canvas: crop, left: bb.x - ox, top: bb.y - oy };
     }
   }
-  const probe = ctx2d(makeCanvas(1, 1));
-  probe.font = font;
-  const adv = probe.measureText(line).width;
+  const adv = paint(0, 0)(ctx2d(makeCanvas(1, 1)), -1) || px; // measure only (draws off-canvas)
   const padX = Math.ceil(px * 0.75 + 4) + grow, padTop = Math.ceil(px * 1.6 + 4) + grow, padBot = Math.ceil(px * 0.9 + 4) + grow;
   const c = makeCanvas(Math.ceil(adv) + 2 * padX, padTop + padBot);
   render(c, padX, padTop);
@@ -206,40 +287,47 @@ function rasterLine(line, fontCss, px, em = null, delta = 0) {
   return { canvas: crop, left: bb.x - padX, top: bb.y - padTop };
 }
 
-function measureLine(line, fontCss) {
-  const key = `${fontCss.weight}|${fontCss.family}\u0000${line}`;
+function measureLine(line, fontCss, direction = 'auto') {
+  const key = `${fontCss.weight}|${fontCss.family}|${direction}\u0000${line}`;
   let m = measureCache.get(key);
   if (m !== undefined) return m;
-  const r = rasterLine(line, fontCss, MEASURE_PX);
+  const r = rasterLine(line, fontCss, MEASURE_PX, null, 0, direction);
   m = r ? { l: r.left / MEASURE_PX, t: r.top / MEASURE_PX, w: r.canvas.width / MEASURE_PX, h: r.canvas.height / MEASURE_PX } : null;
-  if (measureCache.size > 300) measureCache.delete(measureCache.keys().next().value);
+  if (measureCache.size > 600) measureCache.delete(measureCache.keys().next().value);
   measureCache.set(key, m);
   return m;
 }
 
-// The font's stroke model, measured once per face at 300 px (where pixel
-// quantisation is < 2%) and cached with the other metrics:
-//   w0r    natural average stroke width / font size (measureStrokeWidth 'area')
-//   kThin / kThick  how much that width actually changes per px of outline
-//          offset (both sides): width(δ) ≈ w0 + 2·k·δ. Calibrating k on the
-//          real glyphs absorbs anti-aliasing, joins, stroke ends and counters,
-//          so strokePct lands on target for every face.
-function fontStrokeModel(fontCss) {
-  const key = `${fontCss.weight}|${fontCss.family}\u0000\u0001stroke`;
+// The font's stroke response, measured on the real glyphs through the SAME
+// pipeline as the render (per-glyph layout, plus edge roughening when
+// `roughness` > 0) and cached:
+//   w0r   natural average stroke width / font size (measureStrokeWidth 'area')
+//   k     how much that width actually changes per px of outline offset (both
+//         sides) for THIS requested change: width(δ) ≈ w0 + 2·k·δ — measured at
+//         the exact offset that will be used, near the size actually rendered
+//         (16 px buckets), which absorbs anti-aliasing, joins, stroke ends,
+//         filling counters and the roughening, so strokePct lands on target.
+function fontStrokeModel(fontCss, px = 300, strokePct = 100, minStrokePx = 3, roughness = 0) {
+  const REF = Math.max(32, Math.min(400, Math.round(px / 16) * 16));
+  const key = `${fontCss.weight}|${fontCss.family}\u0000\u0001stroke${REF}|${Math.round(strokePct)}|${minStrokePx}|${roughness}`;
   let v = measureCache.get(key);
   if (v !== undefined) return v;
-  const REF = 300, TXT = '0123456789 HELOVA';
-  v = { w0r: 0, kThin: 1, kThick: 1 };
-  const r0 = rasterLine(TXT, fontCss, REF);
-  if (r0) {
-    const w0 = measureStrokeWidth(r0.canvas);
+  const TXT = '1 2 3 4 7 E O V A';
+  const widthAt = (delta) => {
+    const r = rasterLineGlyphs(TXT, fontCss, REF, { seed: 1, delta, scatter: 0, variation: 0, direction: 'ltr' });
+    if (!r) return 0;
+    const c = roughness > 0 ? cropInk(roughenInk(r.canvas, { seed: 1, roughness, strokePx: REF * 0.13 })) : r.canvas;
+    return c ? measureStrokeWidth(c) : 0;
+  };
+  v = { w0r: 0, k: 1 };
+  const w0 = widthAt(0);
+  if (w0 > 0) {
     v.w0r = w0 / REF;
-    const k = (d) => {
-      const r = rasterLine(TXT, fontCss, REF, null, d);
-      const kk = r ? (measureStrokeWidth(r.canvas) - w0) / (2 * d) : 1;
-      return Number.isFinite(kk) ? Math.min(1.6, Math.max(0.4, kk)) : 1;
-    };
-    if (w0 > 4) { v.kThin = k(-0.17 * w0); v.kThick = k(0.1 * w0); }
+    const need = Math.max(minStrokePx * (REF / px), (w0 * strokePct) / 100) - w0;
+    if (Math.abs(need) > 0.2) {
+      const kk = (widthAt(need / 2) - w0) / need;
+      v.k = Number.isFinite(kk) ? Math.min(1.6, Math.max(0.4, kk)) : 1;
+    }
   }
   measureCache.set(key, v);
   return v;
@@ -247,10 +335,10 @@ function fontStrokeModel(fontCss) {
 
 // Em-unit extent of a multi-line block (baselines `lineSpacing` em apart, each
 // line centred on its own ink). Returns { w, h } or null if no ink at all.
-function blockEm(lines, fontCss, lineSpacing) {
+function blockEm(lines, fontCss, lineSpacing, direction = 'auto') {
   let w = 0, top = Infinity, bot = -Infinity;
   lines.forEach((l, i) => {
-    const m = l.trim() ? measureLine(l, fontCss) : null;
+    const m = l.trim() ? measureLine(l, fontCss, direction) : null;
     if (!m) return;
     w = Math.max(w, m.w);
     top = Math.min(top, i * lineSpacing + m.t);
@@ -259,68 +347,109 @@ function blockEm(lines, fontCss, lineSpacing) {
   return w > 0 ? { w, h: bot - top } : null;
 }
 
-// ---------- Sharpie style ----------
-// Each glyph is drawn on its own with a small seeded rotation / size / baseline
-// / spacing wobble, the whole line gets a 2–4° tilt, and afterwards the edges
-// are softened and made slightly irregular (blur + noisy threshold). Fills stay
-// solid black: no stipple, no row streaks. All variation is in em units /
-// degrees drawn from a PRNG seeded per line, so it's identical at any font size
-// and the preview equals the print.
-function rasterLineSharpie(line, fontCss, px, seed, delta = 0) {
-  const chars = Array.from(line);
-  const font = `${fontCss.weight} ${px}px ${fontCss.family}`;
+// ---------- per-glyph layout (Sharpie style, and any style with scatter) ----------
+// One grapheme drawn alone, rotated `rot` about its centre (advance/2, ~mid
+// cap height), scaled (sc·sx, sc), with the stroke offset applied. Returns the
+// cropped ink and where the glyph centre sits inside the crop.
+function renderGlyph(glyph, face, px, rot, sc, sx, delta) {
+  const font = `${face.weight} ${px}px ${face.family}`;
   const probe = ctx2d(makeCanvas(1, 1));
   probe.font = font;
-  const rand = mulberry32(seed >>> 0 || 1);
-  const tilt = ((rand() < 0.5 ? -1 : 1) * (2 + 2 * rand()) * Math.PI) / 180;
-  const items = [];
-  let drift = 0, prefix = '';
-  for (const ch of chars) {
-    const x = probe.measureText(prefix).width + drift; // prefix advance keeps the font's kerning
-    const adv = probe.measureText(ch).width;
-    prefix += ch;
-    items.push({
-      ch, x, adv,
-      rot: ((rand() - 0.5) * 2 * 3.5 * Math.PI) / 180, // ±3.5° per glyph
-      sc: 1 + (rand() - 0.5) * 0.12,                   // ±6% size
-      sx: 1 + (rand() - 0.5) * 0.08,                   // ±4% width
-      dy: (rand() - 0.5) * 0.07 * px,                  // ±3.5% em baseline
-    });
-    drift += (0.025 + (rand() - 0.5) * 0.06) * px;     // +2.5% em air, ±3% em wobble (no collisions)
-  }
-  const total = probe.measureText(line).width + drift;
-  const mg = Math.ceil(px * 0.6 + Math.abs(total * Math.sin(tilt)) / 2) + 8 + Math.ceil(Math.max(0, delta));
-  const ox = mg, oy = mg + Math.ceil(px * 1.1);
-  const c = makeCanvas(Math.ceil(total) + 2 * mg, Math.ceil(px * 1.5) + 2 * mg);
-  const mid = px * 0.35; // pivot ≈ middle of a capital
-  // Replays every glyph with its transform; mode 'fill' or a stroke line width.
+  const adv = probe.measureText(glyph).width;
+  const mid = px * 0.35;
+  const grow = Math.ceil(Math.max(0, delta)) + 2;
+  const w = Math.ceil(adv * 1.4 + px * 1.0) + 2 * grow, h = Math.ceil(px * 2.2) + 2 * grow;
+  const cx = w / 2, cy = h / 2;
+  const c = makeCanvas(w, h);
   const paint = (x, lw = 0) => {
     x.save();
-    x.font = font;
-    x.fillStyle = '#000';
-    x.textAlign = 'center';
-    x.textBaseline = 'alphabetic';
-    x.translate(ox + total / 2, oy - mid);
-    x.rotate(tilt);
-    x.translate(-total / 2, mid);
-    for (const it of items) {
-      if (!it.ch.trim()) continue;
-      x.save();
-      x.translate(it.x + it.adv / 2, it.dy - mid);
-      x.rotate(it.rot);
-      x.scale(it.sc * it.sx, it.sc);
-      if (lw) { x.lineWidth = lw / it.sc; x.strokeText(it.ch, 0, mid); } else x.fillText(it.ch, 0, mid);
-      x.restore();
-    }
+    x.font = font; x.fillStyle = '#000'; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    x.translate(cx, cy);
+    x.rotate(rot);
+    x.scale(sc * sx, sc);
+    const t = `\u202D${glyph}\u202C`;
+    if (lw) { x.lineWidth = lw / sc; x.strokeText(t, 0, mid); } else x.fillText(t, 0, mid);
     x.restore();
   };
   paint(ctx2d(c));
   offsetOutline(c, paint, delta);
   const bb = inkBBox(c);
-  if (!bb) return null;
+  if (!bb) return { canvas: null, cx: 0, cy: 0, adv };
   const crop = makeCanvas(bb.w, bb.h);
   ctx2d(crop).drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
-  return { canvas: crop, left: bb.x - ox, top: bb.y - oy };
+  return { canvas: crop, cx: cx - bb.x, cy: cy - bb.y, adv };
+}
+
+/**
+ * Lay out one line glyph by glyph, in bidi visual order, with:
+ *   variation (0..1)  glyph SHAPE variety: size ±6%, width ±4% (Sharpie)
+ *   scatter (0..100)  glyph PLACEMENT: baseline wander ±2.5% of cap height,
+ *                     x ±1.5%, rotation ±1.5° at 25 (×4 at 100), 60% of it a
+ *                     slow drift along the line (a hand, not noise), plus a
+ *                     whole-line tilt of ~0.08°·scatter (≤ 4°).
+ *   0/0 = perfectly aligned glyphs.
+ * After scattering, neighbours are pushed apart until their ink boxes have
+ * ≥ 0.03 em + 1 px of air, so letters never touch or overlap. Deterministic
+ * per seed. Returns { canvas, left, top } like rasterLine.
+ */
+function rasterLineGlyphs(line, fontCss, px, { seed = 1, delta = 0, variation = 1, scatter = 25, direction = 'auto', tiltDeg = null } = {}) {
+  const items = lineItems(line, fontCss, direction);
+  const rand = mulberry32(seed >>> 0 || 1);
+  const noise = valueNoise((seed ^ 0x2545f491) | 0);
+  const s = Math.max(0, Math.min(100, scatter)) / 25;
+  const v = Math.max(0, Math.min(1, variation));
+  const capH = px * 0.7;
+  const tiltSign = rand() < 0.5 ? -1 : 1;
+  // tiltDeg (explicit, 0–10°): whole-line angle, ±25% per slip, random up/down.
+  // null = legacy: derived from scatter (≈0.08°·scatter, ≤ 4°).
+  const tiltMag = tiltDeg != null && Number.isFinite(Number(tiltDeg))
+    ? Math.max(0, Math.min(10, Number(tiltDeg)))
+    : Math.min(4, 0.08 * Math.max(0, Math.min(100, scatter)));
+  const tilt = (tiltSign * tiltMag * (0.75 + 0.5 * rand()) * Math.PI) / 180;
+  const mid = px * 0.35;
+  const probe = ctx2d(makeCanvas(1, 1));
+  const placed = [];
+  let pen = 0, gi = 0, afterSpace = false;
+  for (const it of items) {
+    probe.font = `${it.face.weight} ${px}px ${it.face.family}`;
+    const adv = probe.measureText(it.glyph).width;
+    if (it.space) { pen += adv; afterSpace = placed.length > 0; continue; }
+    const drift = (k) => (noise(gi * 0.35 + 0.5, k * 7.3) - 0.5) * 2; // slow, correlated along the line
+    const jit = () => (rand() - 0.5) * 2;                              // per glyph
+    const sc = 1 + (rand() - 0.5) * 0.12 * v;
+    const sx = 1 + (rand() - 0.5) * 0.08 * v;
+    const dy = s * capH * 0.025 * (0.6 * drift(1) + 0.4 * jit());
+    const dx = s * capH * 0.015 * (0.4 * drift(2) + 0.6 * jit());
+    const rot = (s * 1.5 * (0.5 * drift(3) + 0.5 * jit()) * Math.PI) / 180;
+    const g = renderGlyph(it.glyph, it.face, px, rot + tilt, sc, sx, delta);
+    if (g.canvas) { placed.push({ g, x: pen + adv / 2 + dx, y: -mid + dy, afterSpace }); afterSpace = false; }
+    pen += adv;
+    gi++;
+  }
+  if (!placed.length) return null;
+  // Never let neighbours touch: push right until ink boxes have air between them.
+  // Across a space, keep a visible word gap (slanted hands overhang into it).
+  const minGap = px * 0.03 + 1, wordGap = px * 0.3;
+  for (let i = 1; i < placed.length; i++) {
+    const a = placed[i - 1], b = placed[i];
+    const aRight = a.x - a.g.cx + a.g.canvas.width;
+    const bLeft = b.x - b.g.cx;
+    const need = aRight + (b.afterSpace ? wordGap : minGap) + Math.abs(Math.sin(tilt) * (b.y - a.y)) - bLeft;
+    if (need > 0) for (let j = i; j < placed.length; j++) placed[j].x += need;
+  }
+  // Rigid line tilt about the pen origin (glyphs were already drawn tilted).
+  const cs = Math.cos(tilt), sn = Math.sin(tilt);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of placed) {
+    const X = p.x * cs - p.y * sn, Y = p.x * sn + p.y * cs;
+    p.left = Math.round(X - p.g.cx); p.top = Math.round(Y - p.g.cy);
+    minX = Math.min(minX, p.left); minY = Math.min(minY, p.top);
+    maxX = Math.max(maxX, p.left + p.g.canvas.width); maxY = Math.max(maxY, p.top + p.g.canvas.height);
+  }
+  const c = makeCanvas(maxX - minX, maxY - minY);
+  const x = ctx2d(c);
+  for (const p of placed) x.drawImage(p.g.canvas, p.left - minX, p.top - minY);
+  return { canvas: c, left: minX, top: minY };
 }
 
 // Seeded smooth 2-D value noise in [0,1).
@@ -532,15 +661,16 @@ export function cropInk(src) {
 // Build the tightly-cropped ink block at font size `px`: each line rendered at
 // full resolution, cropped to its own ink, centred horizontally on the block;
 // lines keep their natural baseline pitch. Black on transparent.
-// `seed` set -> Sharpie per-glyph variation.
-function buildBlock(lines, fontCss, px, lineSpacing, seed = null, delta = 0) {
+// lo = { glyphs, seed, delta, variation, scatter, direction }: glyphs=true ->
+// per-glyph layout (rasterLineGlyphs), else run layout (rasterLine).
+function buildBlock(lines, fontCss, px, lineSpacing, lo = {}) {
   const parts = [];
   lines.forEach((l, i) => {
     let r = null;
     if (l.trim()) {
-      r = seed == null
-        ? rasterLine(l, fontCss, px, measureLine(l, fontCss), delta)
-        : rasterLineSharpie(l, fontCss, px, (seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, delta);
+      r = lo.glyphs
+        ? rasterLineGlyphs(l, fontCss, px, { ...lo, seed: ((lo.seed ?? 1) ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0 })
+        : rasterLine(l, fontCss, px, measureLine(l, fontCss, lo.direction), lo.delta || 0, lo.direction);
     }
     if (r) parts.push({ r, top: Math.round(i * lineSpacing * px + r.top) });
   });
@@ -576,7 +706,7 @@ export function placeInkBlock(block, W, L, rotate) {
 }
 
 /** Ink extent across the paper as % of width: clamp to 20–92, default 58. */
-export const DEFAULT_SIZE_PCT = 58;
+export const DEFAULT_SIZE_PCT = 30;
 export const clampSizePct = (v) => Math.min(92, Math.max(20, Number.isFinite(+v) && v !== null && v !== '' ? +v : DEFAULT_SIZE_PCT));
 
 /**
@@ -605,12 +735,14 @@ export function fitAndPlace(build, est, W, opts = {}) {
   const clampS = (s) => Math.max(minScale, Math.min(maxScale, s));
   let s = clampS(ratio({ w: est.w + fixedPx, h: est.h + fixedPx }));
   let block = build(s);
-  for (let iter = 0; iter < 4 && block; iter++) {
+  for (let iter = 0; iter < 7 && block; iter++) {
     const k = ratio({ w: block.width, h: block.height });
     const across = fill ? block.height : block.width;
     const overflow = k < 1 - 0.5 / Math.max(across, 1);
     if (!overflow && k <= 1.01) break;          // within budget and ≥ ~99% of it
-    const ns = clampS(s * k * (overflow ? 0.997 : 0.999));
+    // (layout isn't perfectly linear in size — re-spacing, rounding — so later
+    // overflow corrections undershoot a little more each time)
+    const ns = clampS(s * k * (overflow ? 0.997 - 0.002 * iter : 0.999));
     if (Math.abs(ns - s) < 1e-3) break;
     s = ns;
     block = build(s);
@@ -645,6 +777,19 @@ function hashStr(s) {
  *                     given, sizePct = 100 − 2×side margin.
  *   seed              variation seed (default: hash of text+font) — pass the same
  *                     seed for preview and print (default already guarantees it).
+ *   scatter (0–100)   per-glyph PLACEMENT scatter ("hand-written note" alignment):
+ *                     default 25 for 'sharpie' (very light), 0 for 'print'. At 25:
+ *                     baseline ±2.5% of cap height, x ±1.5%, rotation ±1.5°, mostly a
+ *                     slow drift along the line, plus a line tilt ≈ 0.08°×scatter
+ *                     (≤ 4°); 100 = 4×. Neighbours never touch (re-spaced after).
+ *                     Any scatter > 0 (or variation > 0) uses per-glyph layout.
+ *   variation (0–1)   glyph SHAPE variety (size ±6%, width ±4%): default 1 for
+ *                     'sharpie', 0 for 'print'. scatter 0 + variation 0 = aligned.
+ *   direction ('auto') paragraph direction per line: 'auto' (first strong char),
+ *                     'rtl' or 'ltr'. Text is laid out in bidi visual order
+ *                     (Hebrew reads right-to-left, numbers stay LTR, brackets mirror).
+ *                     Graphemes the font lacks (e.g. Hebrew in Gloria) are drawn in
+ *                     fallbackFor(script) — Gveret Levin for Hebrew.
  *   roughness (0.5)   sharpie edge irregularity 0..1
  *   strokePct         stroke thickness as % of the font's natural stroke (50–140),
  *                     measured on the rendered ink, so it looks the same on 384/576
@@ -677,9 +822,14 @@ export function renderText(text, printWidth, opts = {}) {
   const fontCss = { weight: fontWeight, family: font || 'Arial, Helvetica, sans-serif' };
   const src = (text || '').replace(/\r/g, '');
   const lines = src.split('\n');
-  const seed = sharpie ? (opts.seed ?? hashStr(`${src}|${fontCss.family}`)) >>> 0 : null;
+  const scatter = Math.max(0, Math.min(100, Number(opts.scatter ?? (sharpie ? 25 : 0)) || 0));
+  const variation = Math.max(0, Math.min(1, Number(opts.variation ?? (sharpie ? 1 : 0)) || 0));
+  const direction = opts.direction || 'auto';
+  const tiltDeg = opts.tiltDeg == null ? null : Number(opts.tiltDeg);
+  const glyphs = sharpie || scatter > 0 || variation > 0 || tiltDeg > 0;
+  const seed = (opts.seed ?? hashStr(`${src}|${fontCss.family}`)) >>> 0;
 
-  const em = blockEm(lines, fontCss, lineSpacing);
+  const em = blockEm(lines, fontCss, lineSpacing, direction);
   if (!em) return fitAndPlace(() => null, { w: 1, h: 1 }, W, opts);
   const strokePct = Math.min(140, Math.max(50, Number(opts.strokePct ?? catalogByFamily(fontCss.family)?.defaultStrokePct ?? 100) || 100));
   const minStrokePx = opts.minStrokePx ?? 3;
@@ -688,15 +838,15 @@ export function renderText(text, printWidth, opts = {}) {
     // stroke offset per side, from the font's natural stroke at this size
     let delta = 0;
     if (Math.abs(strokePct - 100) >= 0.5) {
-      const sm = fontStrokeModel(fontCss);
+      const sm = fontStrokeModel(fontCss, px, strokePct, minStrokePx, sharpie ? roughness : 0);
       const w0 = sm.w0r * px;
       if (w0 > 0) {
         const need = Math.max(minStrokePx, (w0 * strokePct) / 100) - w0; // total width change
-        delta = need / (2 * (need < 0 ? sm.kThin : sm.kThick));
+        delta = need / (2 * sm.k);
       }
       if (Math.abs(delta) < 0.05) delta = 0;
     }
-    let b = buildBlock(lines, fontCss, px, lineSpacing, seed, delta);
+    let b = buildBlock(lines, fontCss, px, lineSpacing, { glyphs, seed, delta, variation, scatter, direction, tiltDeg });
     if (b && sharpie && roughness > 0) b = cropInk(roughenInk(b, { seed, roughness, strokePx: px * 0.13 }));
     return b;
   };

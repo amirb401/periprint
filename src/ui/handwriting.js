@@ -12,12 +12,35 @@ export const LIMIT_BYTES = 150 * 1024;
 export const SAMPLES_PER_CHAR = 3;
 export const GUIDES = { cap: 0.1, base: 0.8 };
 
+// Local fallback; the engine's handwriting.CHARSETS wins when it exists.
 export const CHARSETS = {
-  digits: { label: 'Digits', chars: '0123456789' },
-  caps: { label: 'Capitals', chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' },
-  both: { label: 'Both', chars: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' },
+  hebrew: { label: 'Hebrew א–ת', chars: 'אבגדהוזחטיכךלמםנןסעפףצץקרשת', rtl: true },
+  digits: { label: 'Digits 0–9', chars: '0123456789' },
+  caps: { label: 'Capitals A–Z', chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' },
+  lower: { label: 'Lowercase a–z', chars: 'abcdefghijklmnopqrstuvwxyz' },
+  both: { label: 'Digits + capitals', chars: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' },
   custom: { label: 'Custom', chars: '' },
 };
+// Hebrew final forms get a spoken label in the recorder grid.
+export const CHAR_LABELS = { 'ך': 'כ סופית', 'ם': 'מ סופית', 'ן': 'נ סופית', 'ף': 'פ סופית', 'ץ': 'צ סופית' };
+const HEB = /[\u0590-\u05FF]/;
+
+// Character sets offered in the recorder: engine sets (any of string |
+// array | {label, chars}) merged over the local ones; 'custom' stays last.
+export function charsets() {
+  const out = {};
+  const src = HW?.CHARSETS && typeof HW.CHARSETS === 'object' ? HW.CHARSETS : null;
+  if (src) {
+    for (const [k, v] of Object.entries(src)) {
+      const chars = Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : Array.isArray(v?.chars) ? v.chars.join('') : v?.chars || '';
+      if (!chars) continue;
+      out[k] = { label: v?.label || CHARSETS[k]?.label || k, chars, rtl: v?.rtl ?? HEB.test(chars) };
+    }
+  }
+  for (const [k, v] of Object.entries(CHARSETS)) if (!out[k] && k !== 'custom') out[k] = v;
+  out.custom = CHARSETS.custom;
+  return out;
+}
 
 let HW = null;      // engine module src/handwriting.js
 let storeRef = null;

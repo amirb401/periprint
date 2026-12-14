@@ -24,15 +24,18 @@ export const DEFAULTS = Object.freeze({
   dynamicLength: true,
   pageMm: 5.8,              // dynamic: minimum slip length
   fixedCm: 11,              // fixed: slip length
-  padPct: 10,
+  padPct: 10,               // fixed-length slips: margin as % of the page
+  marginMm: 5,
+  tiltDeg: 3,               // whole-line angle of the writing (degrees, varies a little per slip)              // fit-the-text slips: blank margin per end (never less than the tear gap)
   feedMm: 0,                // extra minimum feed (layout.js computes the real feed)
   tearGapMm: 10,            // head -> tear bar distance (calibration wizard)
   tearGapCalibrated: false,
   rowScale: null,           // raster rows per square px; null = the model's default (A6+ 0.5)
   // Look
   style: 'sharpie',         // sharpie (hand-written felt tip) | print (clean type)
-  sizePct: 58,              // ink extent across the paper, % of width (20–92)
+  sizePct: 30,              // ink extent across the paper, % of width (20–92)
   font: 'gloria',           // render FONT_CATALOG key (Gloria Hallelujah won the real-print test)
+  scatter: 25,              // alignment scatter 0–100 (letters sit slightly off-line)
   strokePct: null,          // pen thickness, 50–140 (100 = natural); null = the font's defaultStrokePct
   textWeight: 0,            // legacy (pre-strokePct) thickness steps; no longer applied
   faint: false,
@@ -114,10 +117,12 @@ function load() {
   // One-time Look migration (v2.1): Sharpie style, effects off by default.
   // v3: Gloria replaces the old Marker default (only if it was still the default).
   const v = data._lookV || 0;
-  if (v < 3) {
+  if (v < 4) {
     if (v < 2) data = { ...data, style: 'sharpie', faint: false, jitter: false };
-    if (!data.font || data.font === 'marker') data = { ...data, font: 'gloria', strokePct: null };
-    data._lookV = 3;
+    if (v < 3 && (!data.font || data.font === 'marker')) data = { ...data, font: 'gloria', strokePct: null };
+    // v4: half-size default writing (real-print feedback: too big, too slow).
+    if (data.sizePct == null || Number(data.sizePct) >= 50) data = { ...data, sizePct: 30 };
+    data._lookV = 4;
     if (ls) try { ls.setItem(KEY, JSON.stringify({ ...DEFAULTS, ...data })); } catch { /* ignore */ }
   }
   return { ...DEFAULTS, ...data };
