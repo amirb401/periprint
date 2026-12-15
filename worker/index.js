@@ -51,10 +51,45 @@ export default {
     if (url.pathname === '/relay' || url.pathname.startsWith('/relay/')) {
       return handleRelay(request, env, url);
     }
+    if (url.pathname.startsWith('/go/')) return handleGo(request, url);
     // Safety net only — run_worker_first means non-relay paths never get here.
     return env.ASSETS.fetch(request);
   },
 };
+
+// ───────── Go (Goo, 11q.co) proxy ─────────
+// 11q.co sends no CORS headers, so the app can't call it from the browser.
+// GET /go/<source>/<gooId> -> the matching 11q.co endpoint. Allow-listed
+// paths only, GET only, nothing cached or stored.
+const GO_ORIGIN = 'https://11q.co';
+const GO_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const GO_PATHS = {
+  last: (id) => `/api/last/${id}`,
+  'last-deleted': (id) => `/pro-api/${id}/last-deleted`,
+  autofill: (id) => `/pro-api/${id}/autofill`,
+  'last-bd': (id) => `/pro-api/${id}/last-bd`,
+  'last-deleted-bd': (id) => `/pro-api/${id}/last-deleted-bd`,
+  'live-text': (id) => `/api/live-text/${id}`,
+};
+const NO_STORE = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+
+async function handleGo(request, url) {
+  if (request.method !== 'GET') return new Response(json({ error: 'GET only' }), { status: 405, headers: NO_STORE });
+  const [, , source, id, extra] = url.pathname.split('/');
+  const path = GO_PATHS[source];
+  if (!path || !GO_ID.test(id || '') || extra) return new Response(json({ error: 'bad go path' }), { status: 404, headers: NO_STORE });
+  try {
+    const res = await fetch(GO_ORIGIN + path(id), {
+      headers: { accept: 'application/json', 'user-agent': 'PeriPrint' },
+      cf: { cacheTtl: 0, cacheEverything: false },
+      signal: AbortSignal.timeout(8000),
+    });
+    const body = await res.text();
+    return new Response(body, { status: res.status, headers: NO_STORE });
+  } catch (e) {
+    return new Response(json({ error: 'go_unreachable' }), { status: 502, headers: NO_STORE });
+  }
+}
 
 async function handleRelay(request, env, url) {
   const name = url.pathname.slice('/relay/'.length).replace(/\/$/, '');

@@ -7,6 +7,7 @@ import { createEngine } from './ui/engine.js';
 import { Controller } from './ui/controller.js';
 import { createStage } from './ui/stage.js';
 import { createSetup } from './ui/setup.js';
+import { createIntegrations } from './ui/integrations.js';
 import { createChecklist } from './ui/checklist.js';
 import { runOnboarding, handlePairingLink } from './ui/onboarding.js';
 import { initServiceWorker } from './ui/update.js';
@@ -16,6 +17,7 @@ import { loadGlyphs, bindHandwriting } from './ui/handwriting.js';
 const TABS = [
   { key: 'stage', label: 'Stage', icon: 'stage' },
   { key: 'check', label: 'Check', icon: 'checklist' },
+  { key: 'apps', label: 'Go', icon: 'plug' },
   { key: 'setup', label: 'Setup', icon: 'gear' },
 ];
 
@@ -63,19 +65,23 @@ async function boot() {
     document.body.dataset.screen = key;
     if (key === 'setup' && section) screens.setup.open(section);
     if (key === 'check') screens.check.refresh();
+    if (key === 'apps') screens.apps.refresh();
   };
 
   const stage = createStage(ctl, { goto });
   screens.stage = stage;
   screens.check = createChecklist(ctl, { goto });
   screens.setup = createSetup(ctl);
+  screens.apps = createIntegrations(ctl, {
+    onArmedChange: (on) => { document.documentElement.dataset.goArmed = String(on); },
+  });
 
   const tabbar = h('nav.tabbar', { 'aria-label': 'Screens' },
     TABS.map((t) => h('button.tab', { type: 'button', dataset: { tab: t.key }, on: { click: () => goto(t.key) } },
       icon(t.icon), h('span.tab__label', t.label))));
 
   app.replaceChildren(
-    h('div.screens', stage.el, screens.check.el, screens.setup.el),
+    h('div.screens', stage.el, screens.check.el, screens.apps.el, screens.setup.el),
     stage.sendbar,
     tabbar,
   );

@@ -25,8 +25,8 @@ export const DEFAULTS = Object.freeze({
   pageMm: 5.8,              // dynamic: minimum slip length
   fixedCm: 11,              // fixed: slip length
   padPct: 10,               // fixed-length slips: margin as % of the page
-  marginMm: 5,
-  tiltDeg: 3,               // whole-line angle of the writing (degrees, varies a little per slip)              // fit-the-text slips: blank margin per end (never less than the tear gap)
+  marginMm: 5,              // fit-the-text slips: blank margin per end (never less than the tear gap)
+  tiltDeg: 3,               // whole-line angle of the writing (degrees, varies a little per slip)
   feedMm: 0,                // extra minimum feed (layout.js computes the real feed)
   tearGapMm: 10,            // head -> tear bar distance (calibration wizard)
   tearGapCalibrated: false,
@@ -48,6 +48,10 @@ export const DEFAULTS = Object.freeze({
   brush: 6,
   // Relay
   relayUrl: '',             // '' = this site's origin
+  // Integrations: Go (Goo, 11q.co)
+  goId: '',                 // the performer's Goo ID
+  goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
+  goField: 'query',         // which field of that source gets printed (raw value)
   relayRoom: '',
   relaySecret: '',
   // Reliability

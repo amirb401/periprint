@@ -570,3 +570,13 @@ input[type="range"]:disabled { opacity: 0.35; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ───────── Integrations (Go) ───────── */
+.go-card { display: grid; gap: 12px; padding: 16px; margin: 12px 0 4px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); }
+.card__title { margin: 0; font: 600 20px/1.2 var(--serif); color: var(--text); }
+.go-arm { min-height: 64px; font-size: 20px; font-weight: 600; }
+.go-last { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.pstatus--err .pstatus__text span { color: var(--hold); }
+/* A small dot on the Go tab while armed, visible from every screen. */
+.tab[data-tab="apps"] { position: relative; }
+:root[data-go-armed="true"] .tab[data-tab="apps"]::after { content: ""; position: absolute; top: 8px; left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--bg); }

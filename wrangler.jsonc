@@ -11,7 +11,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/relay/*"]
+    "run_worker_first": ["/relay/*", "/go/*"]
   },
   // One Durable Object per relay room (WebSocket Hibernation API).
   "durable_objects": {
@@ -31,7 +31,7 @@
       "assets": {
         "directory": ".",
         "binding": "ASSETS",
-        "run_worker_first": ["/relay/*"]
+        "run_worker_first": ["/relay/*", "/go/*"]
       },
       "durable_objects": {
         "bindings": [{ "name": "RELAY_ROOM", "class_name": "RelayRoom" }]

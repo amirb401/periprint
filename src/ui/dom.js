@@ -58,6 +58,7 @@ const ICONS = {
   battery: '<rect x="3" y="8" width="16" height="8" rx="2"/><path d="M21 11v2"/>',
   backspace: '<path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/>',
   chevron: '<path d="M9 5l7 7-7 7"/>',
+  plug: '<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
   pulse: '<path d="M3 12h4l2-5 4 10 2-5h6"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
 };
