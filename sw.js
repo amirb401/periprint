@@ -11,7 +11,7 @@
 //  - A new sw.js version precaches its own set and waits; the page offers the
 //    same banner, and it takes over on next launch.
 //  - /relay* (WebSocket + ping) and cross-origin requests: network only.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const PREFIX = 'periprint-';
 const META = `${PREFIX}meta`;
 const REQUIRED = [
@@ -218,6 +218,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   const rel = url.pathname.slice(new URL(self.registration.scope).pathname.length);
   if (rel === 'relay' || rel.startsWith('relay/') || rel.startsWith('relay?')) return; // network only, never cached
+  if (rel.startsWith('go/')) return; // Go proxy: live data, network only, never cached
   if (req.headers.get('upgrade') === 'websocket') return;
   e.respondWith(req.mode === 'navigate' ? onNavigate(req) : onAsset(req));
 });

@@ -75,6 +75,12 @@ export function goUrl(base, source, gooId) {
   return `${b}/go/${encodeURIComponent(source)}/${encodeURIComponent(gooId)}`;
 }
 
+// Same URL plus a cache-buster, so no cache (an old service worker, a proxy) can
+// ever replay a stale answer.
+export function goFetchUrl(base, source, gooId, t = Date.now()) {
+  return `${goUrl(base, source, gooId)}?t=${t}`;
+}
+
 const str = (v) => (v == null ? '' : String(v)).trim();
 
 // Turn one API response into { sig, value, error, fatal }.
@@ -120,7 +126,12 @@ export class GoWatcher {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const t = ctrl ? this.setTimer(() => ctrl.abort(), this.timeoutMs) : null;
     try {
-      const res = await this.fetchFn(goUrl(this.base, source, gooId), { cache: 'no-store', signal: ctrl?.signal });
+      const res = await this.fetchFn(goFetchUrl(this.base, source, gooId, this.now()), { cache: 'no-store', signal: ctrl?.signal });
+      const type = String(res.headers?.get?.('content-type') || '');
+      if (/text\/html/i.test(type)) {
+        // The site answered with the app page: this deployment has no /go proxy.
+        return { sig: '', value: '', error: 'This PeriPrint site has no Go connection (open the main PeriPrint link, not dev)', fatal: true };
+      }
       let json = null;
       try { json = await res.json(); } catch { /* non-JSON */ }
       if (!json && !res.ok) return { sig: '', value: '', error: `Go unreachable (HTTP ${res.status})`, fatal: false, net: true };

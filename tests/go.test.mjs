@@ -65,7 +65,7 @@ test('arm ignores the existing search and fires once on a new one', async () => 
   ]);
   assert.equal(await h.w.arm({ gooId: '12', source: 'last', field: 'query' }), true);
   assert.equal(h.w.state, 'armed');
-  assert.equal(h.calls[0], 'https://x.test/go/last/12');
+  assert.match(h.calls[0], /^https:\/\/x.test\/go\/last\/12\?t=\d+$/);
   await h.flush(); // same as baseline
   assert.deepEqual(h.fired, []);
   await h.flush(); // new
@@ -127,4 +127,11 @@ test('bad Goo ID and disarm', async () => {
   assert.equal(h.w.state, 'idle');
   await h.flush(3);
   assert.deepEqual(h.fired, []);
+});
+
+test('an HTML answer (site without the /go proxy) is a clear, fatal error', async () => {
+  const w = new GoWatcher({ fetchFn: async () => ({ ok: true, status: 200, headers: { get: () => 'text/html; charset=utf-8' }, json: async () => { throw new Error('x'); } }) });
+  const r = await w.fetchOnce('last', '8', 'query');
+  assert.equal(r.fatal, true);
+  assert.match(r.error, /no Go connection/);
 });
