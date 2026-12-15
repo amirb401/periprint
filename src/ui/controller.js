@@ -3,6 +3,7 @@
 // `change` events: detail.what = 'printer' | 'relay' | 'jobs' | 'remote' | 'check'.
 import { settings, tuning } from './settings.js';
 import { log } from './diagnostics.js';
+import { describeError } from '../transport/webBluetooth.js';
 import { buzz } from './haptics.js';
 import { composeSlip, toJob, imageFromDataUrl, printWidth, modelSpec, contentLabel, cardText } from './compose.js';
 import { startSilentAudio, stopSilentAudio, silentAudioActive } from './silentAudio.js';
@@ -244,15 +245,16 @@ export class Controller extends EventTarget {
       }
       await t.connect();
     } catch (e) {
-      if (e.name === 'NotFoundError') { log('printer', 'chooser closed without picking a printer'); return false; }
+      if (e?.name === 'NotFoundError') { log('printer', 'chooser closed without picking a printer'); return false; }
       if (t.autoReconnect && (t.state === 'reconnecting' || t.state === 'connecting')) {
-        log('printer', `printer not answering yet (${e.message}); still trying`, 'warn');
+        log('printer', `printer not answering yet (${describeError(e)}); still trying`, 'warn');
         return 'retrying';
       }
-      log('printer', `connect failed: ${e.message}`, 'error');
+      const why = describeError(e);
+      log('printer', `connect failed: ${why}`, 'error');
       this.printer.state = t.state || 'idle';
       this.emit('printer');
-      throw e;
+      throw e instanceof Error && e.message ? e : new Error(why);
     }
     return true;
   }

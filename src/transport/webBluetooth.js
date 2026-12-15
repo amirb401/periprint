@@ -44,6 +44,17 @@ export const LAST_DEVICE_KEY = 'periprint.lastDeviceId';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Readable text for any thrown value: Error, DOMException, string, or an
+// object without .message (some WebView Bluetooth bridges reject with those).
+export function describeError(e) {
+  if (e == null) return 'unknown error';
+  if (typeof e === 'string') return e;
+  const parts = [e.name, e.message].filter((x) => x && x !== 'Error');
+  if (parts.length) return parts.join(': ');
+  try { const j = JSON.stringify(e); if (j && j !== '{}') return j; } catch { /* ignore */ }
+  return String(e);
+}
+
 // Normalise a 16-bit number or a string UUID to the canonical 128-bit form.
 const canon = (u) =>
   typeof u === 'number'
@@ -234,9 +245,11 @@ export class BleTransport extends EventTarget {
   async requestDevice(a = {}, legacyFilter = {}) {
     const o = (a && typeof a === 'object') ? a : { acceptAll: !!a, ...(legacyFilter || {}) };
     if (!this.bluetooth) throw codedError('Web Bluetooth not supported', 'UNSUPPORTED');
-    const optionalServices = [UART.service, NATIVE.service];
+    // Full 128-bit lowercase UUID strings everywhere: Chrome also takes 16-bit
+    // numbers, but stricter implementations (Bluefy on iOS) may not.
+    const optionalServices = [canon(UART.service), canon(NATIVE.service)];
     const namePrefixes = o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
-    const services = o.services || [];
+    const services = (o.services || []).map(canon);
     const filters = [
       ...namePrefixes.map((namePrefix) => ({ namePrefix })),
       ...services.map((s) => ({ services: [s] })),
@@ -244,7 +257,18 @@ export class BleTransport extends EventTarget {
     const options = o.acceptAll
       ? { acceptAllDevices: true, optionalServices }
       : { filters, optionalServices };
-    const dev = await this.bluetooth.requestDevice(options);
+    let dev;
+    try {
+      dev = await this.bluetooth.requestDevice(options);
+    } catch (e) {
+      // NotFound / Security = the user closed the chooser or no gesture: real answers.
+      // Anything else (TypeError on the filter shape, odd errors from WebView
+      // implementations) -> retry once with the simplest form every implementation takes.
+      const name = e?.name || '';
+      if (o.acceptAll || name === 'NotFoundError' || name === 'SecurityError' || name === 'NotAllowedError') throw e;
+      console.warn(`requestDevice with filters failed (${describeError(e)}); retrying with all devices`);
+      dev = await this.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices });
+    }
     if (this.device && this.device !== dev) await this._dropDevice();
     this._attachDevice(dev);
     this._rememberDevice(dev);
