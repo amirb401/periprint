@@ -70,10 +70,16 @@ function propsOf(ch) {
 }
 
 // Normalise a 16-bit number or a string UUID to the canonical 128-bit form.
-const canon = (u) =>
-  typeof u === 'number'
-    ? `0000${u.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`
-    : String(u).toLowerCase();
+// Bluefy reports 16-bit UUIDs in short form ("ff02" / "FF02"), so short hex
+// strings are expanded too, or "ff02" never matches 0xff02.
+const BASE_UUID_TAIL = '-0000-1000-8000-00805f9b34fb';
+const canon = (u) => {
+  if (typeof u === 'number') return `${u.toString(16).padStart(8, '0')}${BASE_UUID_TAIL}`;
+  const s = String(u ?? '').trim().toLowerCase().replace(/^0x/, '');
+  if (/^[0-9a-f]{4}$/.test(s)) return `0000${s}${BASE_UUID_TAIL}`;
+  if (/^[0-9a-f]{8}$/.test(s)) return `${s}${BASE_UUID_TAIL}`;
+  return s;
+};
 
 function codedError(message, code, extra = {}) {
   return Object.assign(new Error(message), { code }, extra);

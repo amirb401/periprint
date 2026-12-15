@@ -238,3 +238,18 @@ test('lastReconnect.unreachableMs measures the outage (printer off vs quick drop
   assert.equal(t.lastReconnect.unreachableMs, d.unreachableMs);
   t.dispose();
 });
+
+test('short UUID strings (Bluefy) still match: native path picks FF02', async () => {
+  const { t, dev } = setup({ devices: [new FakeDevice({ bluefyStyle: true })] });
+  t.setTuning({ writePath: 'native' });
+  await t.requestDevice({});
+  await t.connect();
+  assert.equal(t.path, 'native');
+  assert.equal(String(t.writeChar.uuid), 'ff02');
+  t.dispose();
+  const s2 = setup({ devices: [new FakeDevice({ bluefyStyle: true })] });
+  await s2.t.requestDevice({});
+  await s2.t.connect();
+  assert.equal(s2.t.path, 'uart'); // auto keeps UART first
+  s2.t.dispose();
+});

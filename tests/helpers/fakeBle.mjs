@@ -116,8 +116,9 @@ class FakeChar extends EventTarget {
 }
 
 export class FakeDevice extends EventTarget {
-  constructor({ id = 'dev-1', name = 'PeriPage_TEST_BLE', printer = new FakePrinter() } = {}) {
+  constructor({ id = 'dev-1', name = 'PeriPage_TEST_BLE', printer = new FakePrinter(), bluefyStyle = false } = {}) {
     super();
+    this.bluefyStyle = bluefyStyle; // also expose FF00 with short UUID strings, like Bluefy
     this.id = id;
     this.name = name;
     this.printer = printer;
@@ -182,10 +183,21 @@ export class FakeDevice extends EventTarget {
         ];
       },
     };
+    const ff00 = {
+      uuid: 'ff00',
+      async getCharacteristics() {
+        return [
+          new FakeChar(dev, gen, 'ff01', { notify: true }),
+          new FakeChar(dev, gen, 'ff02', { write: true, writeWithoutResponse: true }),
+          new FakeChar(dev, gen, 'ff03', { notify: true }),
+        ];
+      },
+    };
+    const services = dev.bluefyStyle ? [ff00, svc] : [svc];
     return {
       device: dev,
       connected: true,
-      async getPrimaryServices() { if (dev._gen !== gen) throw new Error('stale'); return [svc]; },
+      async getPrimaryServices() { if (dev._gen !== gen) throw new Error('stale'); return services; },
       async getPrimaryService() { return svc; },
     };
   }
