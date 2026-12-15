@@ -41,6 +41,10 @@ const NAME_PREFIXES = ['PeriPage', 'PERIPAGE', 'Peripage', 'PeriPager'];
 // remembered id is unknown. Superset across supported printer types.
 const KNOWN_PREFIXES = [...NAME_PREFIXES, 'T02', 'Phomemo', 'PHOMEMO'];
 export const LAST_DEVICE_KEY = 'periprint.lastDeviceId';
+// Set when the user disconnects or forgets: restore() then stays quiet until
+// the next requestDevice() (browsers with getDevices(), e.g. Bluefy, would
+// otherwise find the permitted printer again on every launch).
+export const NO_AUTO_KEY = 'periprint.noAutoConnect';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -272,6 +276,7 @@ export class BleTransport extends EventTarget {
     if (this.device && this.device !== dev) await this._dropDevice();
     this._attachDevice(dev);
     this._rememberDevice(dev);
+    try { this.storage?.removeItem(NO_AUTO_KEY); } catch { /* ignore */ }
     return dev;
   }
 
@@ -281,6 +286,7 @@ export class BleTransport extends EventTarget {
   // — call connect() next (no gesture needed). Returns true if a device is set.
   async restore({ namePrefixes } = {}) {
     if (!this.bluetooth?.getDevices) return false;
+    try { if (this.storage?.getItem(NO_AUTO_KEY) === '1') return false; } catch { /* ignore */ }
     let known = [];
     try { known = await this.bluetooth.getDevices(); } catch { return false; }
     if (!known.length) return false;
@@ -302,8 +308,11 @@ export class BleTransport extends EventTarget {
 
   // Forget the selected device entirely (e.g. user switched printer type).
   async forgetDevice() {
+    const dev = this.device;
+    await this.disconnect();
+    try { await dev?.forget?.(); } catch { /* not supported everywhere */ }
     await this._dropDevice();
-    try { this.storage?.removeItem(LAST_DEVICE_KEY); } catch { /* ignore */ }
+    try { this.storage?.removeItem(LAST_DEVICE_KEY); this.storage?.setItem(NO_AUTO_KEY, '1'); } catch { /* ignore */ }
   }
 
   // ------------------------------------------------------------------ connect
@@ -313,6 +322,7 @@ export class BleTransport extends EventTarget {
   // printer switched on late is picked up without another tap.
   async connect() {
     if (!this.device) throw codedError('No device selected — call requestDevice() or restore() first.', 'NO_DEVICE');
+    try { this.storage?.removeItem(NO_AUTO_KEY); } catch { /* ignore */ }
     this._armed = true;
     if (this.connected) return this.path;
     clearTimeout(this._reconnectTimer);
@@ -332,7 +342,9 @@ export class BleTransport extends EventTarget {
   }
 
   // User-initiated: disarms auto-reconnect until connect() is called again.
-  async disconnect() {
+  // { stayOff: true } also keeps it off across app launches.
+  async disconnect({ stayOff = false } = {}) {
+    if (stayOff) { try { this.storage?.setItem(NO_AUTO_KEY, '1'); } catch { /* ignore */ } }
     this._armed = false;
     this._attempt = 0;
     this._lostAt = null; // a user disconnect isn't an outage we can measure

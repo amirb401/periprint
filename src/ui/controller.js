@@ -37,6 +37,11 @@ export class Controller extends EventTarget {
 
   // ───────────── boot ─────────────
   async start() {
+    // iPhone (Bluefy): start on acknowledged writes. Fast unacknowledged writes
+    // dropped the link mid-slip on the first iPhone test.
+    if (isBluefy && !settings.get('_iosSpeedSet')) {
+      settings.patch({ _iosSpeedSet: true, ...(settings.get('speedPreset') === 'balanced' ? { speedPreset: 'reliable' } : {}) });
+    }
     this.applyTuning();
     this.engine.keepAlive.persist?.().then((ok) => log('app', `persistent storage ${ok ? 'granted' : 'not granted'}`));
     if (this.engine.caps.store === 'memory' || this.engine.caps.queue === 'fallback') {
@@ -72,7 +77,8 @@ export class Controller extends EventTarget {
       const { state, attempt } = e.detail || {};
       this.printer.state = state;
       this.printer.attempt = attempt || 0;
-      if (state === 'reconnecting' && attempt) log('printer', `reconnecting, attempt ${attempt}`);
+      if (state === 'reconnecting' && attempt && attempt !== this._loggedAttempt) log('printer', `reconnecting, attempt ${attempt}`);
+      this._loggedAttempt = state === 'reconnecting' ? attempt : 0;
       this.emit('printer');
     });
     t.addEventListener('connected', (e) => {
@@ -263,7 +269,7 @@ export class Controller extends EventTarget {
     return true;
   }
 
-  async disconnectPrinter() { await this.engine.transport.disconnect(); this.printer.lostAt = 0; this.emit('printer'); }
+  async disconnectPrinter() { await this.engine.transport.disconnect({ stayOff: true }); this.printer.lostAt = 0; this.emit('printer'); }
 
   async forgetPrinter() {
     const t = this.engine.transport;

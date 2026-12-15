@@ -52,6 +52,7 @@ export const DEFAULTS = Object.freeze({
   goId: '',                 // the performer's Goo ID
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
+  _iosSpeedSet: false,      // one-time: iPhone (Bluefy) switched to the Reliable speed preset
   relayRoom: '',
   relaySecret: '',
   // Reliability
