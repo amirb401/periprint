@@ -616,7 +616,8 @@ export class BleTransport extends EventTarget {
       if (!this._armed || this.connected) return;
       try {
         await this._connectShared('reconnecting');
-      } catch {
+      } catch (error) {
+        this._emit('connectfailed', { error, attempt: this._attempt });
         if (this._armed && !this.connected) this._scheduleReconnect();
       }
     }, delay);

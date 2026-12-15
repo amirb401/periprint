@@ -179,7 +179,11 @@ export function createStage(ctl, { goto }) {
   const qList = h('ol.queue__list');
   const qMore = h('button.link-btn', { type: 'button', on: { click: () => { showAll = !showAll; paintQueue(); } } });
   const qClear = h('button.link-btn', { type: 'button', on: { click: () => (isRemote() ? ctl.clearRemoteDone() : ctl.clearDone()) } }, 'Clear finished');
-  const qHead = h('header.queue__head', h('h2.queue__title'), h('div.queue__tools', qClear, qMore));
+  const qStop = h('button.link-btn.link-btn--warn', { type: 'button', on: { click: async () => {
+    const n = await ctl.cancelAll();
+    toast(n ? `Cancelled ${n} print${n > 1 ? 's' : ''}` : 'Nothing to cancel');
+  } } }, 'Cancel all');
+  const qHead = h('header.queue__head', h('h2.queue__title'), h('div.queue__tools', qStop, qClear, qMore));
   const queue = h('section.queue', qHead, qList);
   let showAll = false;
   function paintQueue() {
@@ -189,6 +193,7 @@ export function createStage(ctl, { goto }) {
       ({ total } = renderRemote(qList, ctl.remoteJobs, { limit }));
       qHead.querySelector('.queue__title').textContent = 'Sent';
       qClear.hidden = !ctl.remoteJobs.some((j) => ['printed', 'failed'].includes(j.status));
+      qStop.hidden = true;
     } else {
       const jobs = ctl.jobs;
       ({ total } = renderQueue(qList, jobs, {
@@ -199,6 +204,7 @@ export function createStage(ctl, { goto }) {
       }));
       qHead.querySelector('.queue__title').textContent = 'Print queue';
       qClear.hidden = !jobs.some((j) => ['done', 'failed', 'cancelled'].includes(j.status));
+      qStop.hidden = !jobs.some((j) => ['queued', 'sending', 'paused'].includes(j.status));
     }
     queue.hidden = total === 0;
     qMore.hidden = total <= 3;

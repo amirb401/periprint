@@ -54,9 +54,9 @@ export class Controller extends EventTarget {
           this.printer.name = this.engine.transport.deviceName;
           log('printer', `remembered ${this.printer.name || 'printer'}; reconnecting`);
           this.emit('printer');
-          this.engine.transport.connect().catch((e) => log('printer', `auto-connect failed: ${e.message}`, 'warn'));
+          this.engine.transport.connect().catch((e) => log('printer', `auto-connect failed: ${describeError(e)}`, 'warn'));
         }
-      } catch (e) { log('printer', `restore failed: ${e.message}`, 'warn'); }
+      } catch (e) { log('printer', `restore failed: ${describeError(e)}`, 'warn'); }
     }
     if (settings.get('relayRoom') && settings.get('relaySecret')) this.relayJoin().catch(() => {});
     // Silent audio can only start after a user gesture.
@@ -67,6 +67,7 @@ export class Controller extends EventTarget {
   // ───────────── printer link ─────────────
   _wireTransport() {
     const t = this.engine.transport;
+    t.addEventListener('connectfailed', (e) => log('printer', `reconnect attempt failed: ${describeError(e.detail?.error)}`, 'warn'));
     t.addEventListener('state', (e) => {
       const { state, attempt } = e.detail || {};
       this.printer.state = state;
@@ -389,6 +390,13 @@ export class Controller extends EventTarget {
 
   reprint(id) { return this.engine.queue.reprint(id); }
   cancel(id) { return this.engine.queue.cancel(id); }
+  // Cancel every job that hasn't finished (queued, sending, holding).
+  async cancelAll() {
+    const live = this.jobs.filter((j) => ['queued', 'sending', 'paused'].includes(j.status));
+    for (const j of live) { try { await this.engine.queue.cancel(j.id); } catch { /* already gone */ } }
+    if (live.length) log('job', `cancelled ${live.length} unfinished job${live.length > 1 ? 's' : ''}`);
+    return live.length;
+  }
   clearDone() { return this.engine.queue.clearDone(); }
 
   printTest() { return this._enqueueSpecial('test', { test: true }); }
