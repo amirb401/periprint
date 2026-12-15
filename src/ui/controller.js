@@ -39,8 +39,11 @@ export class Controller extends EventTarget {
   async start() {
     // iPhone (Bluefy): start on acknowledged writes. Fast unacknowledged writes
     // dropped the link mid-slip on the first iPhone test.
-    if (isBluefy && !settings.get('_iosSpeedSet')) {
-      settings.patch({ _iosSpeedSet: true, ...(settings.get('speedPreset') === 'balanced' ? { speedPreset: 'reliable' } : {}) });
+    // iPhone (Bluefy): use the official PeriPage iOS app's transport settings
+    // (FF02, 96-byte unacknowledged writes at ~8 KB/s). Our Android defaults
+    // (UART, 20-byte writes) made the printer drop the link after ~3 s.
+    if (isBluefy && !settings.get('_iosPresetV2')) {
+      settings.patch({ _iosPresetV2: true, speedPreset: 'iphone', writePath: 'auto' });
     }
     this.applyTuning();
     this.engine.keepAlive.persist?.().then((ok) => log('app', `persistent storage ${ok ? 'granted' : 'not granted'}`));

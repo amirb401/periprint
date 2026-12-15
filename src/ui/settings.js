@@ -53,7 +53,8 @@ export const DEFAULTS = Object.freeze({
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
   writePath: 'auto',        // which characteristic gets the print data: auto (UART) | uart | native (ff02)
-  _iosSpeedSet: false,      // one-time: iPhone (Bluefy) switched to the Reliable speed preset
+  _iosSpeedSet: false,      // (obsolete) one-time Reliable switch on iPhone
+  _iosPresetV2: false,      // one-time: iPhone (Bluefy) switched to the 'iphone' preset
   relayRoom: '',
   relaySecret: '',
   // Reliability
@@ -177,13 +178,19 @@ export const SPEED_PRESETS = {
   reliable: { withResponse: true, chunkSize: 20, writeDelay: 10 },
   balanced: { withResponse: false, chunkSize: 20, writeDelay: 8 }, // 8 ms printed cleanly on a real A6+
   fast: { withResponse: false, chunkSize: 180, writeDelay: 3 },
+  // iPhone (Bluefy): the official PeriPage iOS app's transport, as captured
+  // with PacketLogger (github.com/elkusbry/peripage-tool): FF02, write without
+  // response, 96-byte writes (firmware drops larger), ~8 KB/s. Slower pacing
+  // makes the firmware's receive buffer time out.
+  iphone: { withResponse: false, chunkSize: 96, writeDelay: 12, writePath: 'native' },
 };
 
 // Effective transport tuning for the current preset (or custom values).
 export function tuning() {
   const p = SPEED_PRESETS[state.speedPreset];
   const base = p ? { ...p } : { withResponse: state.withResponse, chunkSize: state.chunkSize, writeDelay: state.writeDelay };
-  return { ...base, writePath: state.writePath || 'auto' };
+  const wp = state.writePath && state.writePath !== 'auto' ? state.writePath : base.writePath || 'auto';
+  return { ...base, writePath: wp };
 }
 
 window.addEventListener?.('pagehide', () => settings.flush());

@@ -129,6 +129,7 @@ export function createSetup(ctl) {
       { value: 'reliable', label: 'Reliable (slowest, most compatible)' },
       { value: 'balanced', label: 'Balanced (recommended)' },
       { value: 'fast', label: 'Fast (auto-adjusts if the printer can’t keep up)' },
+      { value: 'iphone', label: 'iPhone (official PeriPage app settings)' },
       { value: 'custom', label: 'Custom (see Advanced)' },
     ]), 'If a print comes out blank or partial, or the printer disconnects, pick a slower setting.'),
     powerField,
@@ -393,7 +394,8 @@ export function createSetup(ctl) {
     h('p.field__hint', 'Changing any of these switches Print speed to Custom. Known-good: with response, 20 bytes, 10 ms.'),
     field('Write mode', wm),
     field('Data channel', select('writePath', [
-      { value: 'auto', label: 'Auto (49535343…8841)' },
+      { value: 'auto', label: 'Auto (follows Print speed)' },
+      { value: 'uart', label: 'UART (49535343…8841, Android default)' },
       { value: 'native', label: 'Native (ff02)' },
     ], { onSet: () => toast('Reconnect the printer to switch channel') }), 'Which Bluetooth channel receives the print data. Takes effect on the next connect.'),
     field('Chunk size', h('div.num-wrap', chunk, h('span.num-unit', 'bytes')), 'Keep at 20 or below unless a larger Bluetooth packet size works.'),
