@@ -8,6 +8,7 @@ import { Controller } from './ui/controller.js';
 import { createStage } from './ui/stage.js';
 import { createSetup } from './ui/setup.js';
 import { createIntegrations } from './ui/integrations.js';
+import { platformLine } from './ui/platform.js';
 import { createChecklist } from './ui/checklist.js';
 import { runOnboarding, handlePairingLink } from './ui/onboarding.js';
 import { initServiceWorker } from './ui/update.js';
@@ -31,6 +32,7 @@ async function boot() {
   applyTheme();
   settings.on('dim', applyTheme);
   initViewport();
+  log('app', `platform ${platformLine()}`);
   log('app', `started${settings.get('_migratedFromV1') ? ' (settings migrated from v1)' : ''}`);
 
   const app = $('#app');

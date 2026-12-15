@@ -11,7 +11,7 @@
 //  - A new sw.js version precaches its own set and waits; the page offers the
 //    same banner, and it takes over on next launch.
 //  - /relay* (WebSocket + ping) and cross-origin requests: network only.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const PREFIX = 'periprint-';
 const META = `${PREFIX}meta`;
 const REQUIRED = [
@@ -32,6 +32,7 @@ const REQUIRED = [
   './src/relay/client.js',
   './src/integrations/go.js',
   './src/ui/integrations.js',
+  './src/ui/platform.js',
   './src/transport/webBluetooth.js',
   './src/transport/mock.js',
   './src/ui/calibration.js',

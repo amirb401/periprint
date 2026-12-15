@@ -1,4 +1,5 @@
 // Pre-show checklist. Live where it can be, a manual tick where it can't.
+import { isBluefy } from './platform.js';
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { buzz } from './haptics.js';
@@ -52,7 +53,7 @@ export function createChecklist(ctl, { goto }) {
     }
     it.push({
       key: 'awake', label: 'Screen stays awake', ok: awake,
-      detail: awake ? 'Screen lock held' : awakeOn ? 'Lock not held. Some browsers refuse it; keep the screen on by hand' : 'Off',
+      detail: awake ? 'Screen lock held' : awakeOn ? (isBluefy ? 'Not held in Bluefy. Set Auto-Lock to Never in iPhone Settings › Display & Brightness' : 'Lock not held. Some browsers refuse it; keep the screen on by hand') : 'Off',
       action: awake ? null : awakeOn
         ? { label: 'Retry', run: () => { ctl.setKeepAwake(false); ctl.setKeepAwake(true); } }
         : { label: 'Turn on', run: () => settings.set('keepAwake', true) },

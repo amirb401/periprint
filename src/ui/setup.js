@@ -10,6 +10,7 @@ import { glyphSet, onGlyphs, setSize } from './handwriting.js';
 import { qrSvg } from './qr.js';
 import { openCalibration, openProportionCalibration } from './calibration.js';
 import { openHandwriting } from './hwRecorder.js';
+import { isIOS, isBluefy, bluefyHelp, BLUEFY_TIPS } from './platform.js';
 
 export function createSetup(ctl) {
   const engine = ctl.engine;
@@ -24,7 +25,8 @@ export function createSetup(ctl) {
       ? 'Types predictions and sends them to the printer phone over the internet. Works on iPhone.'
       : engine.bluetoothSupported
         ? 'Connects to the printer over Bluetooth. You can also type here directly.'
-        : 'This browser has no Web Bluetooth, so it can’t talk to the printer. Choose Remote, or on iPhone open PeriPrint in the Bluefy browser to use it as the printer phone.';
+        : isIOS ? 'This browser can’t use Bluetooth, so it can’t talk to the printer. Use the steps below, or make this phone a Remote.'
+        : 'This browser has no Web Bluetooth, so it can’t talk to the printer. Choose Remote, or use Chrome or Edge.';
     roleNote.classList.toggle('field__hint--warn', !isRemote() && !engine.bluetoothSupported);
   };
   settings.on('role', paintRoleNote);
@@ -35,6 +37,7 @@ export function createSetup(ctl) {
   const phone = section('phone', 'This phone', () => (isRemote() ? 'Remote' : 'Printer phone'), [
     field('Role', seg('role', [{ value: 'printer', label: 'Printer phone' }, { value: 'remote', label: 'Remote' }], { label: 'Role' })),
     roleNote,
+    isIOS && !engine.bluetoothSupported ? bluefyHelp() : null,
     toggle('haptics', 'Vibrate on events', hapticsSupported() ? 'Feel it in your pocket: one tick when sent, two taps when printed, two long buzzes when the link drops, three ticks when it’s back.' : 'This device can’t vibrate from the browser.'),
     hapticsSupported() ? field('Try the patterns', hapticTry) : null,
     toggle('dim', 'Dim mode', 'Drops the screen to a deep red-on-black so a lit phone doesn’t give you away.'),
@@ -87,7 +90,7 @@ export function createSetup(ctl) {
     pStatus.replaceChildren(
       h('span.lamp', { 'aria-hidden': 'true' }),
       h('span.pstatus__text', h('strong', words[p.state] || p.state), h('span', p.name ? ` ${p.name}` : '')),
-      p.battery != null && p.state === 'connected' ? h('span.pstatus__batt', `${p.battery}%`) : null);
+      ...(p.battery != null && p.state === 'connected' ? [h('span.pstatus__batt', `${p.battery}%`)] : []));
     clear(pButtons);
     if (p.state === 'connected' || p.state === 'reconnecting' || p.state === 'connecting') {
       pButtons.append(h('button.btn', { type: 'button', on: { click: () => ctl.disconnectPrinter() } }, 'Disconnect'));
@@ -115,6 +118,7 @@ export function createSetup(ctl) {
     return `${type().label} ${settings.get('model')}, ${p.state === 'connected' ? 'connected' : 'not connected'}`;
   }, [
     pStatus, pButtons,
+    isBluefy ? h('div.field', h('span.field__label', 'On iPhone (Bluefy)'), h('ul.bluefy__tips', BLUEFY_TIPS.map((t) => h('li', t)))) : null,
     field('Printer type', select('printerType', Object.entries(P.PRINTER_TYPES).map(([k, t]) => ({ value: k, label: t.label })), {
       onSet: () => { if (ctl.printer.known) ctl.forgetPrinter(); },
     }), 'Sets how the printer is found and how print data is encoded. Changing it forgets the current printer.'),
@@ -441,7 +445,7 @@ export function createSetup(ctl) {
   const root = h('main.screen.setup#screen-setup', { 'aria-label': 'Setup', hidden: true },
     h('header.screen__head', h('h1.screen__title', 'Setup')),
     h('div.screen__scroll', phone, printer, paper, look, hwSect, relay, reliability, advanced, diagSect,
-      h('p.foot', engine.mock ? `Demo mode: simulated printer${engine.mock === 'flaky' ? ' with link drops' : ''}.` : 'Works offline once installed. Needs Chrome or Edge on Android (or Bluefy on iPhone) to talk to the printer.')));
+      h('p.foot', engine.mock ? `Demo mode: simulated printer${engine.mock === 'flaky' ? ' with link drops' : ''}.` : isBluefy ? 'Running in Bluefy on iPhone. Needs an internet connection to open (Bluefy can’t install it for offline use).' : 'Works offline once installed. Needs Chrome or Edge on Android (or Bluefy on iPhone) to talk to the printer.')));
 
   return {
     el: root,

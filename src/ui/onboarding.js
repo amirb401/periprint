@@ -3,6 +3,7 @@
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { openSheet } from './sheet.js';
+import { isIOS, bluefyHelp } from './platform.js';
 
 export function runOnboarding(ctl, { done }) {
   const bt = ctl.engine.bluetoothSupported;
@@ -26,7 +27,7 @@ export function runOnboarding(ctl, { done }) {
       h('div.role-cards',
         card('printer', 'printer', 'Printer phone', 'Connects to the printer over Bluetooth and stays near it. You can type predictions on it too.', bt),
         card('remote', 'phone', 'Remote', 'Types predictions and sends them to the printer phone over the internet. Works on iPhone.', !bt)),
-      !bt ? h('p.onboard__note', 'This browser can’t use Bluetooth. On iPhone, the Bluefy browser can act as the printer phone.') : null,
+      !bt ? (isIOS ? h('div.onboard__note', bluefyHelp({ compact: true })) : h('p.onboard__note', 'This browser can’t use Bluetooth. Use Chrome or Edge to connect the printer, or make this phone a Remote.')) : null,
     ));
   }
 

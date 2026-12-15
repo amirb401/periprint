@@ -1,5 +1,6 @@
 // Stage: the screen used during the show. Link status, one input, the slip,
 // the queue, and one big Send button in the thumb zone.
+import { isIOS } from './platform.js';
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { composeSlip, isEmpty, fontReady, printWidth, modelSpec, usesHandwriting, handwritingGaps, contentLabel } from './compose.js';
@@ -59,7 +60,7 @@ export function createStage(ctl, { goto }) {
       else { tone = 'err'; head = 'No connection'; sub = 'Retrying automatically'; }
       batt.hidden = true;
     } else {
-      if (!engine.bluetoothSupported) { tone = 'err'; head = 'No Bluetooth here'; sub = 'Tap to make this phone a Remote'; }
+      if (!engine.bluetoothSupported) { tone = 'err'; head = isIOS ? 'iPhone: open in Bluefy' : 'No Bluetooth here'; sub = isIOS ? 'Tap for how to connect, or make this a Remote' : 'Tap to make this phone a Remote'; }
       else if (p.state === 'connected') { tone = 'ok'; head = 'Printer ready'; sub = p.name || 'Connected'; }
       else if (p.state === 'connecting') { tone = 'hold'; head = 'Connecting…'; sub = p.name || 'Pick your printer in the list'; }
       else if (p.state === 'reconnecting') { tone = 'hold'; head = 'Reconnecting'; sub = p.attempt > 1 ? `Attempt ${p.attempt}. Jobs are held, nothing is lost` : 'Jobs are held, nothing is lost'; }
