@@ -521,7 +521,7 @@ export class BleTransport extends EventTarget {
       try {
         await this._raceLink(link, this._discover(server), this.discoverTimeoutMs, 'GATT discovery');
       } catch (e) { step('discovery FAILED', describeError(e)); throw e; }
-      step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify`);
+      step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify; tuning: path pref ${this.writePath || 'auto'}, chunk ${Math.min(this.chunkSize, this.maxChunk)}, delay ${this.writeDelay} ms, ${this.withResponse ? 'with' : 'without'} response`);
       if (link.dead) throw disconnectedError(0, link.reason);
       if (this._readyHook) {
         try {
@@ -778,7 +778,12 @@ export class BleTransport extends EventTarget {
             this._markStale('gatt-gone');
             throw disconnectedError(off, 'gatt-gone');
           }
-          if (attempt >= 5) { e.sentBytes = off; throw e; }
+          if (attempt >= 5) {
+            // Bluefy can reject with a bare number; properties can't be set on it.
+            const err = e !== null && typeof e === 'object' ? e : codedError(`write failed: ${describeError(e)}`, 'WRITE_FAILED');
+            try { err.sentBytes = off; } catch { /* frozen */ }
+            throw err;
+          }
           await sleep(50 * attempt); // transient GATT error: let the OS queue drain
         }
       }

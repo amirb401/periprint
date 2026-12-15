@@ -10,6 +10,8 @@ const ua = String(nav.userAgent || '');
 export const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && (nav.maxTouchPoints || 0) > 1);
 export const hasBluetooth = !!nav.bluetooth;
 export const isBluefy = isIOS && hasBluetooth;
+// Keep in step with VERSION in sw.js; logged at startup so a stale page is obvious.
+export const APP_VERSION = 'v20';
 export const BLUEFY_APP_STORE = 'https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055';
 
 export function platformSummary() {
@@ -29,7 +31,7 @@ export function platformLine() {
   const p = platformSummary();
   const name = p.bluefy ? 'iPhone (Bluefy)' : p.ios ? 'iPhone (no Bluetooth browser)' : /Android/i.test(ua) ? 'Android' : 'desktop';
   const flags = Object.entries(p).filter(([k]) => !['ios', 'bluefy'].includes(k)).map(([k, v]) => `${k} ${v ? 'yes' : 'no'}`).join(', ');
-  return `${name}: ${flags}`;
+  return `${APP_VERSION} on ${name}: ${flags}`;
 }
 
 // The app's URL without the hash (so a pairing secret is never copied by accident).

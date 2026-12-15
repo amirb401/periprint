@@ -234,7 +234,13 @@ export class Controller extends EventTarget {
     } catch (e) { if (throwOnFail) throw e; }
   }
 
-  applyTuning() { this.engine.transport.setTuning?.(tuning()); }
+  applyTuning() {
+    const t = tuning();
+    // iPhone (Bluefy): the printer ignores data on the UART channel there
+    // (a slip "printed" with nothing on paper); the official iOS app uses FF02.
+    if (isBluefy && (!t.writePath || t.writePath === 'auto')) t.writePath = 'native';
+    this.engine.transport.setTuning?.(t);
+  }
 
   filters() {
     const namePrefixes = [], services = [];
