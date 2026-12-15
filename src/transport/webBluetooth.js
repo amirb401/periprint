@@ -482,9 +482,14 @@ export class BleTransport extends EventTarget {
     if (this._state !== 'connected') this._setState(kind, kind === 'reconnecting' ? { attempt: this._attempt } : {});
     try {
       let server;
+      const step = (name, extra = '') => this._emit('connectstep', { step: name, ms: Date.now() - attemptStart, extra });
+      this._step = step;
+      step('gatt.connect');
       try {
         server = await this._raceLink(link, dev.gatt.connect(), this.connectTimeoutMs, 'gatt.connect()');
+        step('gatt.connect ok');
       } catch (e) {
+        step('gatt.connect FAILED', describeError(e));
         // Android sometimes never settles connect(): drop the half-open
         // attempt so the next try starts clean.
         try { dev.gatt.disconnect(); } catch { /* ignore */ }
@@ -499,12 +504,17 @@ export class BleTransport extends EventTarget {
       if (link.dead || !dev.gatt.connected) throw disconnectedError(0, link.reason || 'dropped during settle');
       this.server = server;
       // Fresh discovery every time: handles from a previous connection are invalid.
-      await this._raceLink(link, this._discover(server), this.discoverTimeoutMs, 'GATT discovery');
+      try {
+        await this._raceLink(link, this._discover(server), this.discoverTimeoutMs, 'GATT discovery');
+      } catch (e) { step('discovery FAILED', describeError(e)); throw e; }
+      step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify`);
       if (link.dead) throw disconnectedError(0, link.reason);
       if (this._readyHook) {
         try {
           await this._lock(() => this._readyHook(this._io));
+          step('ready hook ok');
         } catch (e) {
+          step('ready hook FAILED', describeError(e));
           if (e?.code === 'DISCONNECTED' || link.dead) throw e;
           console.warn('[ble] ready hook failed', e);
         }
@@ -533,18 +543,20 @@ export class BleTransport extends EventTarget {
   }
 
   async _discover(server) {
+    const step = this._step || (() => {});
     let services = [];
-    try { services = await server.getPrimaryServices(); } catch { /* fall back below */ }
+    try { services = await server.getPrimaryServices(); } catch (e) { step('getPrimaryServices() failed', describeError(e)); }
     if (!services.length) {
       for (const uuid of [UART.service, NATIVE.service]) {
-        try { services.push(await server.getPrimaryService(uuid)); } catch { /* skip */ }
+        try { services.push(await server.getPrimaryService(canon(uuid))); } catch (e) { step(`getPrimaryService ${canon(uuid).slice(4, 8)} failed`, describeError(e)); }
       }
     }
+    step('services', services.map((s) => canon(s.uuid).slice(0, 8)).join(' '));
     const writers = [];
     const notifiers = [];
     for (const svc of services) {
       let chars = [];
-      try { chars = await svc.getCharacteristics(); } catch { continue; }
+      try { chars = await svc.getCharacteristics(); } catch (e) { step(`chars of ${canon(svc.uuid).slice(0, 8)} failed`, describeError(e)); continue; }
       for (const ch of chars) {
         const p = ch.properties;
         if (p.write || p.writeWithoutResponse) writers.push(ch);
@@ -554,7 +566,7 @@ export class BleTransport extends EventTarget {
             await ch.startNotifications();
             ch.addEventListener('characteristicvaluechanged', this._onNotify);
             notifiers.push(ch);
-          } catch { /* not subscribable */ }
+          } catch (e) { step(`notify ${canon(ch.uuid).slice(0, 8)} failed`, describeError(e)); }
         }
       }
     }
