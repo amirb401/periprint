@@ -392,6 +392,10 @@ export function createSetup(ctl) {
   const advanced = section('advanced', 'Advanced', () => (settings.get('speedPreset') === 'custom' ? 'Custom write settings' : 'Using the speed preset'), [
     h('p.field__hint', 'Changing any of these switches Print speed to Custom. Known-good: with response, 20 bytes, 10 ms.'),
     field('Write mode', wm),
+    field('Data channel', select('writePath', [
+      { value: 'auto', label: 'Auto (49535343…8841)' },
+      { value: 'native', label: 'Native (ff02)' },
+    ], { onSet: () => toast('Reconnect the printer to switch channel') }), 'Which Bluetooth channel receives the print data. Takes effect on the next connect.'),
     field('Chunk size', h('div.num-wrap', chunk, h('span.num-unit', 'bytes')), 'Keep at 20 or below unless a larger Bluetooth packet size works.'),
     field('Delay between chunks', h('div.num-wrap', delay, h('span.num-unit', 'ms'))),
     field('Recovery padding', number('fillSlackBytes', { min: 0, max: 4096, step: 16, unit: 'bytes' }),

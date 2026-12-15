@@ -52,6 +52,7 @@ export const DEFAULTS = Object.freeze({
   goId: '',                 // the performer's Goo ID
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
+  writePath: 'auto',        // which characteristic gets the print data: auto (UART) | uart | native (ff02)
   _iosSpeedSet: false,      // one-time: iPhone (Bluefy) switched to the Reliable speed preset
   relayRoom: '',
   relaySecret: '',
@@ -181,7 +182,8 @@ export const SPEED_PRESETS = {
 // Effective transport tuning for the current preset (or custom values).
 export function tuning() {
   const p = SPEED_PRESETS[state.speedPreset];
-  return p ? { ...p } : { withResponse: state.withResponse, chunkSize: state.chunkSize, writeDelay: state.writeDelay };
+  const base = p ? { ...p } : { withResponse: state.withResponse, chunkSize: state.chunkSize, writeDelay: state.writeDelay };
+  return { ...base, writePath: state.writePath || 'auto' };
 }
 
 window.addEventListener?.('pagehide', () => settings.flush());

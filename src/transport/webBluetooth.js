@@ -222,6 +222,7 @@ export class BleTransport extends EventTarget {
     }
     if (t.chunkSize != null) this.chunkSize = Math.max(1, this.chunkSize | 0);
     if (t.withResponse != null) this.withResponse = !!t.withResponse;
+    if (t.writePath != null) this.writePath = ['uart', 'native'].includes(t.writePath) ? t.writePath : 'auto';
   }
 
   // probe: async (transport) => void — throw (or time out) = failure.
@@ -604,7 +605,8 @@ export class BleTransport extends EventTarget {
       }
     }
     const byUuid = (u) => writers.find((c) => canon(c.uuid) === canon(u));
-    const w = byUuid(UART.write) || byUuid(NATIVE.write) || writers[0] || null;
+    const w = (this.writePath === 'native' ? byUuid(NATIVE.write) || byUuid(UART.write)
+      : byUuid(UART.write) || byUuid(NATIVE.write)) || writers[0] || null;
     if (!w) {
       for (const ch of notifiers) ch.removeEventListener('characteristicvaluechanged', this._onNotify);
       throw codedError('Connected, but no writable characteristic was found.', 'NO_WRITE_CHAR');

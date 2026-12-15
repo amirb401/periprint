@@ -328,6 +328,8 @@ export class Controller extends EventTarget {
       if (d.kind === 'reboot' && d.action === 'reprint') {
         log('job', `printer restarted (unreachable ${Math.round((d.unreachableMs || 0) / 1000)} s): pushed out the partial slip, reprinting from the start`, 'warn');
         buzz('failed');
+      } else if (d.action === 'discard-stale' || d.action === 'gave-up') {
+        log('job', d.action === 'gave-up' ? 'gave up finishing an interrupted strip (it kept dropping the link); continuing clean' : 'printer restarted since a print was cut off: discarded the stale recovery');
       } else if (d.kind) log('job', `recovered after ${d.kind === 'reboot' ? 'printer restart' : 'link drop'} (${d.action || d.strategy || 'resume'})`);
     });
     q.addEventListener('change', () => this.emit('jobs'));
@@ -627,7 +629,7 @@ export class Controller extends EventTarget {
   silentAudioActive() { return this.keepAwakeStatus().audio ?? silentAudioActive(); }
 
   _wireSettings() {
-    settings.on(['speedPreset', 'withResponse', 'chunkSize', 'writeDelay'], () => this.applyTuning());
+    settings.on(['speedPreset', 'withResponse', 'chunkSize', 'writeDelay', 'writePath'], () => this.applyTuning());
     // A model/type/proportion change re-plans held jobs once per tick.
     let rt = false;
     settings.on(['model', 'printerType', 'rowScale'], (k) => {

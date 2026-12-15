@@ -608,6 +608,24 @@ export class PrintQueue extends EventTarget {
     if (!job && !this._journal) return;
     const link = this._assessLink(job);
     this._linkInfo = link;
+    // An interrupted block with no job left to finish (cancelled), after the
+    // printer restarted or a long gap: the printer's parser is idle again, so
+    // the closing zeros are pointless. Seen on iPhone: 2.3 KB of stale zeros
+    // on every connect knocked the printer off the link each time.
+    if (this._journal && (!job || this._journal.orphan) && link.kind === 'reboot') {
+      this._clearJournal();
+      this._emitRecovery({ jobId: job?.id ?? null, strategy: 'none', action: 'discard-stale' });
+      if (!job) return;
+    }
+    // A recovery that keeps killing the link must not block every connection.
+    // (Only with no job to finish: with a live job the bytes matter, and the
+    // reboot rule above covers a printer that restarted.)
+    if (!job && (this._recoverFails || 0) >= 2 && this._journal) {
+      this._clearJournal();
+      this._recoverFails = 0;
+      this._emitRecovery({ jobId: null, strategy: 'none', action: 'gave-up' });
+      return;
+    }
     try {
       if (job && link.kind === 'reboot' && this._onReboot === 'reprint') {
         await this._rebootReprint(io, job, link);
@@ -615,6 +633,10 @@ export class PrintQueue extends EventTarget {
       }
       if (job && !this._journal) this._emitRecovery({ jobId: job.id, strategy: 'none', action: 'resume' });
       await this._recover(io);
+      this._recoverFails = 0;
+    } catch (e) {
+      this._recoverFails = (this._recoverFails || 0) + 1;
+      throw e;
     } finally {
       this._linkInfo = null;
     }
@@ -626,8 +648,7 @@ export class PrintQueue extends EventTarget {
     //    zeros are harmless NULs then, and correct if it somehow didn't).
     const j = this._journal;
     if (j) {
-      if (!j.zeroClose) { j.zeroClose = true; j.orphan = true; this._setJournal(j); }
-      await this._writeTracked(io, j, this._closingZeros(j));
+      // A reboot reset the parser: nothing is open, so skip the zeros.
       this._clearJournal();
     }
     // 2. Mark the job for a fresh start *before* feeding, so a drop during the
