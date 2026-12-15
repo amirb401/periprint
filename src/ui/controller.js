@@ -75,6 +75,7 @@ export class Controller extends EventTarget {
   // ───────────── printer link ─────────────
   _wireTransport() {
     const t = this.engine.transport;
+    t.addEventListener('iolog', (e) => log('ble', e.detail?.msg || ''));
     t.addEventListener('connectstep', (e) => { const d = e.detail || {}; log('ble', `${d.step} (+${d.ms} ms)${d.extra ? `: ${d.extra}` : ''}`); });
     t.addEventListener('connectfailed', (e) => log('printer', `reconnect attempt failed: ${describeError(e.detail?.error)}`, 'warn'));
     t.addEventListener('state', (e) => {

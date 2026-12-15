@@ -527,6 +527,7 @@ export class BleTransport extends EventTarget {
       try {
         await this._raceLink(link, this._discover(server), this.discoverTimeoutMs, 'GATT discovery');
       } catch (e) { step('discovery FAILED', describeError(e)); throw e; }
+      this._rxLogBudget = 40;
       step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify; tuning: path pref ${this.writePath || 'auto'}, chunk ${Math.min(this.chunkSize, this.maxChunk)}, delay ${this.writeDelay} ms, ${this.withResponse ? 'with' : 'without'} response`);
       if (link.dead) throw disconnectedError(0, link.reason);
       if (this._readyHook) {
@@ -731,6 +732,12 @@ export class BleTransport extends EventTarget {
     const v = e.target.value;
     const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
     this._rx.push(bytes);
+    if ((this._rxLogBudget ?? 40) > 0) {
+      this._rxLogBudget = (this._rxLogBudget ?? 40) - 1;
+      const id = String(e.target.uuid || '').slice(4, 8);
+      const hx = Array.from(bytes.subarray(0, 16), (x) => x.toString(16).padStart(2, '0')).join('');
+      this._emit('iolog', { msg: `rx ${id} ${bytes.length} B: ${hx}${bytes.length > 16 ? '…' : ''}` });
+    }
     for (const w of [...this._rxWaiters]) w();
     this._emit('rx', { bytes });
   }
@@ -738,9 +745,10 @@ export class BleTransport extends EventTarget {
   _writeChunk(ch, chunk, forceResponse) {
     const p = propsOf(ch);
     const useResponse = forceResponse ?? (this.withResponse || !p.writeWithoutResponse);
-    if (useResponse && ch.writeValueWithResponse) return ch.writeValueWithResponse(chunk);
-    if (!useResponse && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(chunk);
-    if (ch.writeValueWithResponse && p.write) return ch.writeValueWithResponse(chunk);
+    if (useResponse && ch.writeValueWithResponse) { this._lastWriteMethod = 'withResponse'; return ch.writeValueWithResponse(chunk); }
+    if (!useResponse && ch.writeValueWithoutResponse) { this._lastWriteMethod = 'withoutResponse'; return ch.writeValueWithoutResponse(chunk); }
+    if (ch.writeValueWithResponse && p.write) { this._lastWriteMethod = 'withResponse(fallback)'; return ch.writeValueWithResponse(chunk); }
+    this._lastWriteMethod = 'writeValue(legacy)';
     return ch.writeValue(chunk);
   }
 
@@ -751,6 +759,8 @@ export class BleTransport extends EventTarget {
     const ch = this.writeChar;
     if (!link || link.dead || !ch) throw disconnectedError(0, 'not connected');
     const total = bytes.length;
+    const t0 = Date.now();
+    let chunks = 0;
     let off = 0;
     while (off < total) {
       if (signal?.aborted) throw abortError(off);
@@ -797,7 +807,14 @@ export class BleTransport extends EventTarget {
       off += chunk.length;
       this._lastIoAt = Date.now();
       if (onProgress) { try { onProgress(off, total); } catch (e) { console.warn('[ble] onProgress threw', e); } }
+      chunks++;
       if (this.writeDelay) await sleep(this.writeDelay); // pace so the printer keeps up
+    }
+    if (total >= 200) {
+      const ms = Date.now() - t0;
+      const id = String(ch.uuid || '').slice(4, 8);
+      const head = Array.from(bytes.subarray(0, 12), (x) => x.toString(16).padStart(2, '0')).join('');
+      this._emit('iolog', { msg: `wrote ${total} B to ${id} in ${chunks} chunks, ${ms} ms (${ms ? Math.round(total / ms) : '∞'} KB/s) via ${this._lastWriteMethod}, starts ${head}` });
     }
     return total;
   }
