@@ -250,9 +250,10 @@ export class Controller extends EventTarget {
       if (acceptAll || !this.printer.known) {
         // Bluefy's chooser doesn't redraw a name-filtered list while it's open
         // (devices only flash up as it closes); its all-devices list works.
-        // On Bluefy, filter by the printer's advertised service instead: it
-        // hides the hundreds of unnamed devices and may dodge the redraw bug.
-        await t.requestDevice({ acceptAll, byService: isBluefy && !acceptAll, ...this.filters() });
+        // Bluefy: name filters don't redraw while the chooser is open, and the
+        // printer doesn't advertise its service UUIDs (a service filter finds
+        // nothing), so open the all-devices list there.
+        await t.requestDevice({ acceptAll: acceptAll || isBluefy, ...this.filters() });
         this.printer.known = true;
         this.printer.name = t.deviceName;
       }
