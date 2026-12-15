@@ -11,7 +11,7 @@
 //  - A new sw.js version precaches its own set and waits; the page offers the
 //    same banner, and it takes over on next launch.
 //  - /relay* (WebSocket + ping) and cross-origin requests: network only.
-const VERSION = 'v14';
+const VERSION = 'v15';
 const PREFIX = 'periprint-';
 const META = `${PREFIX}meta`;
 const REQUIRED = [

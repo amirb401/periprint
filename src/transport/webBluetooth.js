@@ -558,6 +558,12 @@ export class BleTransport extends EventTarget {
     for (const svc of services) {
       let chars = [];
       try { chars = await svc.getCharacteristics(); } catch (e) { step(`chars of ${canon(svc.uuid).slice(0, 8)} failed`, describeError(e)); continue; }
+      step(`chars ${canon(svc.uuid).slice(0, 8)}`, chars.map((c) => {
+        const q = c.properties || {};
+        const f = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate', 'authenticatedSignedWrites']
+          .filter((k) => q[k]).map((k) => ({ read: 'R', write: 'W', writeWithoutResponse: 'w', notify: 'N', indicate: 'I', authenticatedSignedWrites: 'S' })[k]).join('');
+        return `${canon(c.uuid).slice(0, 8)}[${f}]`;
+      }).join(' '));
       for (const ch of chars) {
         const p = ch.properties;
         if (p.write || p.writeWithoutResponse) writers.push(ch);
