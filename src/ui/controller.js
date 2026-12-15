@@ -4,6 +4,7 @@
 import { settings, tuning } from './settings.js';
 import { log } from './diagnostics.js';
 import { describeError } from '../transport/webBluetooth.js';
+import { isBluefy } from './platform.js';
 import { buzz } from './haptics.js';
 import { composeSlip, toJob, imageFromDataUrl, printWidth, modelSpec, contentLabel, cardText } from './compose.js';
 import { startSilentAudio, stopSilentAudio, silentAudioActive } from './silentAudio.js';
@@ -239,7 +240,9 @@ export class Controller extends EventTarget {
     if (!this.engine.bluetoothSupported) throw new Error('This browser has no Web Bluetooth.');
     try {
       if (acceptAll || !this.printer.known) {
-        await t.requestDevice({ acceptAll, ...this.filters() });
+        // Bluefy's chooser doesn't redraw a name-filtered list while it's open
+        // (devices only flash up as it closes); its all-devices list works.
+        await t.requestDevice({ acceptAll: acceptAll || isBluefy, ...this.filters() });
         this.printer.known = true;
         this.printer.name = t.deviceName;
       }
