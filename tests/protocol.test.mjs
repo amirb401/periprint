@@ -142,3 +142,21 @@ test('modelFor maps dpi / width to a MODELS key', () => {
   assert.equal(modelFor('phomemoT02', { dpi: 203 }), 'T02');
   assert.equal(modelFor('mystery', { dpi: 203 }), null);
 });
+
+test('app framing matches the official PeriPage iOS app byte layout', async () => {
+  const { buildJobPlan } = await import('../src/protocol.js');
+  const rb = 72, h = 300;
+  const raster = new Uint8Array(rb * h).map((_, i) => i & 0xff);
+  const plan = buildJobPlan('peripage', raster, rb, h, { framing: 'app', concentration: 1, feedDots: 96 });
+  const b = plan.toBytes();
+  const hexOf = (u) => Array.from(u, (x) => x.toString(16).padStart(2, '0')).join('');
+  assert.equal(hexOf(b.subarray(0, 9)), '10ff10000110fffe01');
+  assert.ok(b.subarray(9, 9 + 1024).every((x) => x === 0));
+  assert.equal(hexOf(b.subarray(1033, 1041)), '1d76300048002c01'); // 72 bytes, 300 rows, one block
+  assert.deepEqual(b.subarray(1041, 1041 + rb * h), raster);
+  assert.equal(hexOf(b.subarray(b.length - 7)), '1b4a6010fffe45');
+  assert.equal(b.length, 9 + 1024 + 8 + rb * h + 3 + 4);
+  assert.equal(plan.stripes().length, 1);
+  assert.equal(plan.stripeRows, h);
+  assert.equal(plan.headerLength, 8);
+});

@@ -398,6 +398,11 @@ export function createSetup(ctl) {
       { value: 'uart', label: 'UART (49535343…8841, Android default)' },
       { value: 'native', label: 'Native (ff02)' },
     ], { onSet: () => toast('Reconnect the printer to switch channel') }), 'Which Bluetooth channel receives the print data. Takes effect on the next connect.'),
+    field('Print format', select('printFormat', [
+      { value: 'auto', label: 'Auto (official-app format on iPhone)' },
+      { value: 'classic', label: 'Classic (Android, proven)' },
+      { value: 'app', label: 'Official app format (single block + end command)' },
+    ]), 'How the print data is framed. Takes effect on the next print.'),
     field('Chunk size', h('div.num-wrap', chunk, h('span.num-unit', 'bytes')), 'Keep at 20 or below unless a larger Bluetooth packet size works.'),
     field('Delay between chunks', h('div.num-wrap', delay, h('span.num-unit', 'ms'))),
     field('Recovery padding', number('fillSlackBytes', { min: 0, max: 4096, step: 16, unit: 'bytes' }),

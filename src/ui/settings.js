@@ -52,6 +52,7 @@ export const DEFAULTS = Object.freeze({
   goId: '',                 // the performer's Goo ID
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
+  printFormat: 'auto',      // PeriPage byte framing: auto (app on iPhone, classic elsewhere) | classic | app
   writePath: 'auto',        // which characteristic gets the print data: auto (UART) | uart | native (ff02)
   _iosSpeedSet: false,      // (obsolete) one-time Reliable switch on iPhone
   _iosPresetV2: false,      // one-time: iPhone (Bluefy) switched to the 'iphone' preset

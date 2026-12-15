@@ -224,7 +224,8 @@ export function encodeStripe(type, raster, rowBytes, fromRow, rowCount) {
 // 'phomemoT02'). feedDots = blank paper fed after the image (dots).
 export function buildJobPlan(type, raster, rowBytes, height, opts = {}) {
   const t = normType(type);
-  const { concentration = 1, feedDots = 60, stripeRows = 48 } = opts;
+  const { concentration = 1, feedDots = 60, stripeRows = 48, framing = 'classic' } = opts;
+  if (t === 'peripage' && framing === 'app') return buildAppJobPlan(raster, rowBytes, height, { concentration, feedDots });
   const sr = Math.max(1, Math.min(STRIPE_LIMITS[t], stripeRows | 0 || 48));
   const preamble = t === 'peripage'
     ? concat([buildReset(), buildConcentration(concentration)])
@@ -254,6 +255,47 @@ export function buildJobPlan(type, raster, rowBytes, height, opts = {}) {
     toBytes() {
       return concat([preamble, ...plan.stripes().map((s) => plan.encodeStripe(s.fromRow, s.rowCount)), postamble]);
     },
+  };
+  return plan;
+}
+
+// PeriPage "app" framing: byte layout the official PeriPage iOS app sends on
+// current firmware (PacketLogger capture, github.com/elkusbry/peripage-tool,
+// docs/runbooks/peripage-protocol-change.md):
+//
+//   10ff1000 <c> | 10fffe01 | 1024 x 00 | 1d763000 xL xH yL yH <rows> | 1b4a 60 | 10fffe45
+//
+// One raster block with a 16-bit height (no 255-row split, no per-block reset)
+// and an explicit end/commit command. Because it is a single block the queue
+// can only resume it from the start, so it's one "stripe" covering the image.
+export const APP_LEADING_ZEROS = 1024;
+export const buildAppEnd = () => hex('10fffe45');
+export function buildAppJobPlan(raster, rowBytes, height, opts = {}) {
+  const { concentration = 1, feedDots = 96 } = opts;
+  const h = Math.max(1, Math.min(0xffff, height | 0));
+  const preamble = concat([buildConcentration(concentration), hex('10fffe01'), new Uint8Array(APP_LEADING_ZEROS)]);
+  const postamble = concat([buildFeed(feedDots), buildAppEnd()]);
+  const encode = (fromRow, rowCount) => {
+    const n = Math.max(1, Math.min(rowCount, h - fromRow));
+    const len = n * rowBytes;
+    let rows = raster.subarray(fromRow * rowBytes, fromRow * rowBytes + len);
+    if (rows.length < len) { const padded = new Uint8Array(len); padded.set(rows); rows = padded; }
+    return concat([hex('1d763000'), Uint8Array.of(rowBytes & 0xff, (rowBytes >> 8) & 0xff, n & 0xff, (n >> 8) & 0xff), rows]);
+  };
+  const plan = {
+    type: 'peripage',
+    framing: 'app',
+    preamble,
+    postamble,
+    raster,
+    rowBytes,
+    height: h,
+    stripeRows: h,
+    headerLength: 8,
+    probe: buildQuery('battery'),
+    encodeStripe(fromRow, rowCount = h) { return encode(fromRow, rowCount); },
+    stripes() { return [{ fromRow: 0, rowCount: h }]; },
+    toBytes() { return concat([preamble, encode(0, h), postamble]); },
   };
   return plan;
 }
