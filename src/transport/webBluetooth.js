@@ -252,8 +252,9 @@ export class BleTransport extends EventTarget {
     // Full 128-bit lowercase UUID strings everywhere: Chrome also takes 16-bit
     // numbers, but stricter implementations (Bluefy on iOS) may not.
     const optionalServices = [canon(UART.service), canon(NATIVE.service)];
-    const namePrefixes = o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
-    const services = (o.services || []).map(canon);
+    // o.byService: match only on advertised service UUIDs (no name filters).
+    const namePrefixes = o.byService ? [] : o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
+    const services = (o.byService ? [NATIVE.service, UART.service] : o.services || []).map(canon);
     const filters = [
       ...namePrefixes.map((namePrefix) => ({ namePrefix })),
       ...services.map((s) => ({ services: [s] })),
