@@ -21,7 +21,7 @@
 const DB_VERSION = 1;
 const JOURNAL_KEY = 'periprint.queue.journal';
 
-const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+const clone = (v) => (v === undefined ? undefined : typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v))); // iOS < 15.4 has no structuredClone
 
 function safeLocalStorage() {
   try {
