@@ -82,8 +82,12 @@ async function handleGo(request, url) {
     const res = await fetch(GO_ORIGIN + path(id), {
       headers: { accept: 'application/json', 'user-agent': 'PeriPrint' },
       cf: { cacheTtl: 0, cacheEverything: false },
+      redirect: 'manual', // the API never redirects; a redirect means Go refused the request
       signal: AbortSignal.timeout(8000),
     });
+    if (res.status >= 300 && res.status < 400) {
+      return new Response(json({ error: 'go_redirected', status: res.status, location: res.headers.get('location') || '' }), { status: 502, headers: NO_STORE });
+    }
     const body = await res.text();
     return new Response(body, { status: res.status, headers: NO_STORE });
   } catch (e) {

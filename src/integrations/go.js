@@ -91,6 +91,7 @@ export function readGo(source, json, field) {
   if (json.error || json.status === 'error') {
     const msg = str(json.error || json.message);
     if (/^no last/i.test(msg)) return { sig: '', value: '', error: '', fatal: false };
+    if (msg === 'go_redirected') return { sig: '', value: '', error: 'Go refused the request from PeriPrint’s server (redirected it)', fatal: true };
     const fatal = /pro status|invalid goo_id/i.test(msg);
     return { sig: '', value: '', error: fatal && /pro/i.test(msg) ? 'This Goo ID isn’t PRO (or the ID is wrong)' : msg || 'Go returned an error', fatal };
   }

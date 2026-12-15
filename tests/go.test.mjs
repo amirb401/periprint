@@ -135,3 +135,9 @@ test('an HTML answer (site without the /go proxy) is a clear, fatal error', asyn
   assert.equal(r.fatal, true);
   assert.match(r.error, /no Go connection/);
 });
+
+test('a Go redirect reported by the proxy is fatal with a clear message', () => {
+  const r = readGo('last', { error: 'go_redirected', status: 302, location: 'https://www.youtube.com/watch?v=x' });
+  assert.equal(r.fatal, true);
+  assert.match(r.error, /refused/);
+});
