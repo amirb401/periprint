@@ -59,6 +59,16 @@ export function describeError(e) {
   return String(e);
 }
 
+// Some WebView bridges (Bluefy) return characteristics without .properties.
+// Fall back to what we know about the PeriPage's characteristics.
+function propsOf(ch) {
+  if (ch?.properties) return ch.properties;
+  const u = canon(ch?.uuid);
+  if (u === canon(UART.write) || u === canon(NATIVE.write)) return { write: true, writeWithoutResponse: true, inferred: true };
+  if (u === canon(UART.notify) || u === canon(NATIVE.notify)) return { notify: true, inferred: true };
+  return { inferred: true, unknown: true };
+}
+
 // Normalise a 16-bit number or a string UUID to the canonical 128-bit form.
 const canon = (u) =>
   typeof u === 'number'
@@ -251,7 +261,9 @@ export class BleTransport extends EventTarget {
     if (!this.bluetooth) throw codedError('Web Bluetooth not supported', 'UNSUPPORTED');
     // Full 128-bit lowercase UUID strings everywhere: Chrome also takes 16-bit
     // numbers, but stricter implementations (Bluefy on iOS) may not.
-    const optionalServices = [canon(UART.service), canon(NATIVE.service)];
+    // 0x180a Device Information: the PeriPage exposes it, and Bluefy rejects
+    // getPrimaryServices() outright if any service on the device is undeclared.
+    const optionalServices = [canon(UART.service), canon(NATIVE.service), canon(0x180a)];
     // o.byService: match only on advertised service UUIDs (no name filters).
     const namePrefixes = o.byService ? [] : o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
     const services = (o.byService ? [NATIVE.service, UART.service] : o.services || []).map(canon);
@@ -512,7 +524,19 @@ export class BleTransport extends EventTarget {
       if (link.dead) throw disconnectedError(0, link.reason);
       if (this._readyHook) {
         try {
-          await this._lock(() => this._readyHook(this._io));
+          const hex = (b) => [...(b || [])].slice(0, 6).map((x) => x.toString(16).padStart(2, '0')).join('');
+          const io = {
+            write: async (bytes, o) => { step('hook write', `${bytes?.length}B ${hex(bytes)}`); return this._io.write(bytes, o); },
+            ask: async (bytes, t) => {
+              step('hook ask', hex(bytes));
+              const r = await this._io.ask(bytes, t);
+              step('hook reply', r ? `${r.length}B ${hex(r)}` : 'none');
+              return r;
+            },
+            get connected() { return this._parent.connected; },
+            _parent: this._io,
+          };
+          await this._lock(() => this._readyHook(io));
           step('ready hook ok');
         } catch (e) {
           step('ready hook FAILED', describeError(e));
@@ -559,13 +583,15 @@ export class BleTransport extends EventTarget {
       let chars = [];
       try { chars = await svc.getCharacteristics(); } catch (e) { step(`chars of ${canon(svc.uuid).slice(0, 8)} failed`, describeError(e)); continue; }
       step(`chars ${canon(svc.uuid).slice(0, 8)}`, chars.map((c) => {
-        const q = c.properties || {};
+        const q = propsOf(c);
         const f = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate', 'authenticatedSignedWrites']
           .filter((k) => q[k]).map((k) => ({ read: 'R', write: 'W', writeWithoutResponse: 'w', notify: 'N', indicate: 'I', authenticatedSignedWrites: 'S' })[k]).join('');
-        return `${canon(c.uuid).slice(0, 8)}[${f}]`;
+        const u = canon(c.uuid);
+        const short = u.endsWith('-0000-1000-8000-00805f9b34fb') ? u.slice(4, 8) : `${u.slice(0, 8)}:${u.slice(9, 13)}`;
+        return `${short}[${f}${q.inferred ? '?' : ''}]`;
       }).join(' '));
       for (const ch of chars) {
-        const p = ch.properties;
+        const p = propsOf(ch);
         if (p.write || p.writeWithoutResponse) writers.push(ch);
         if (p.notify || p.indicate) {
           try {
@@ -702,7 +728,7 @@ export class BleTransport extends EventTarget {
   }
 
   _writeChunk(ch, chunk, forceResponse) {
-    const p = ch.properties || {};
+    const p = propsOf(ch);
     const useResponse = forceResponse ?? (this.withResponse || !p.writeWithoutResponse);
     if (useResponse && ch.writeValueWithResponse) return ch.writeValueWithResponse(chunk);
     if (!useResponse && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(chunk);
