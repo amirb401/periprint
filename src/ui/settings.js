@@ -55,7 +55,8 @@ export const DEFAULTS = Object.freeze({
   printFormat: 'auto',      // PeriPage byte framing: auto (app on iPhone, classic elsewhere) | classic | app
   writePath: 'auto',        // which characteristic gets the print data: auto (UART) | uart | native (ff02)
   _iosSpeedSet: false,      // (obsolete) one-time Reliable switch on iPhone
-  _iosPresetV2: false,      // one-time: iPhone (Bluefy) switched to the 'iphone' preset
+  _iosPresetV2: false,
+  _iosPresetV3: false,      // one-time: iPhone preset + print format auto re-applied (v24)      // one-time: iPhone (Bluefy) switched to the 'iphone' preset
   relayRoom: '',
   relaySecret: '',
   // Reliability

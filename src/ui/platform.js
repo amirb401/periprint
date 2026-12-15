@@ -11,7 +11,7 @@ export const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && (n
 export const hasBluetooth = !!nav.bluetooth;
 export const isBluefy = isIOS && hasBluetooth;
 // Keep in step with VERSION in sw.js; logged at startup so a stale page is obvious.
-export const APP_VERSION = 'v23';
+export const APP_VERSION = 'v24';
 export const BLUEFY_APP_STORE = 'https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055';
 
 export function platformSummary() {

@@ -515,3 +515,18 @@ test('reload during a long outage: reboot inferred from the journal age → repr
   assert.deepEqual(Buffer.concat(dev.printer.rows.slice(-H).map((x) => Buffer.from(x))), Buffer.from(raster));
   done(b.q, b.t);
 });
+
+test('custom planner (app framing) is used by the queue: single block + end command on the wire', async () => {
+  const getPlanFor = (job) => buildJobPlan('peripage', job.raster, job.rowBytes, job.height,
+    { concentration: job.concentration, feedDots: job.feedDots, stripeRows: job.stripeRows, framing: 'app' });
+  const { t, q, dev } = await rig({ queueOpts: { getPlanFor, fillSlackBytes: 0 } });
+  const raster = makeRaster(RB, H, 3);
+  const job = await enqueue(q, raster);
+  await waitStatus(q, job.id, 'done');
+  const wire = Buffer.concat(dev.writeLog.map((c) => Buffer.from(c)));
+  const expected = Buffer.from(buildJobPlan('peripage', raster, RB, H, { framing: 'app', concentration: 1, feedDots: 60 }).toBytes());
+  assert.ok(wire.includes(expected.subarray(0, 9)), 'starts with 10ff100001 10fffe01');
+  assert.ok(wire.includes(Buffer.concat([Buffer.from([0x1d, 0x76, 0x30, 0x00, RB, 0, H, 0]), Buffer.from(raster)])), 'one GS v 0 block with the whole raster');
+  assert.equal(wire.subarray(wire.length - 4).toString('hex'), '10fffe45');
+  done(q, t);
+});

@@ -42,8 +42,10 @@ export class Controller extends EventTarget {
     // iPhone (Bluefy): use the official PeriPage iOS app's transport settings
     // (FF02, 96-byte unacknowledged writes at ~8 KB/s). Our Android defaults
     // (UART, 20-byte writes) made the printer drop the link after ~3 s.
-    if (isBluefy && !settings.get('_iosPresetV2')) {
-      settings.patch({ _iosPresetV2: true, speedPreset: 'iphone', writePath: 'auto' });
+    // V3 also resets the print format: v22/v23 never applied it (the queue
+    // ignored the app's planner), so testers flipped settings by hand.
+    if (isBluefy && !settings.get('_iosPresetV3')) {
+      settings.patch({ _iosPresetV2: true, _iosPresetV3: true, speedPreset: 'iphone', writePath: 'auto', printFormat: 'auto' });
     }
     this.applyTuning();
     this.engine.keepAlive.persist?.().then((ok) => log('app', `persistent storage ${ok ? 'granted' : 'not granted'}`));

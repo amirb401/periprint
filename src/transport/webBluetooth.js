@@ -734,7 +734,7 @@ export class BleTransport extends EventTarget {
     this._rx.push(bytes);
     if ((this._rxLogBudget ?? 40) > 0) {
       this._rxLogBudget = (this._rxLogBudget ?? 40) - 1;
-      const id = String(e.target.uuid || '').slice(4, 8);
+      const id = canon(e.target.uuid).slice(4, 8);
       const hx = Array.from(bytes.subarray(0, 16), (x) => x.toString(16).padStart(2, '0')).join('');
       this._emit('iolog', { msg: `rx ${id} ${bytes.length} B: ${hx}${bytes.length > 16 ? '…' : ''}` });
     }
@@ -808,11 +808,19 @@ export class BleTransport extends EventTarget {
       this._lastIoAt = Date.now();
       if (onProgress) { try { onProgress(off, total); } catch (e) { console.warn('[ble] onProgress threw', e); } }
       chunks++;
-      if (this.writeDelay) await sleep(this.writeDelay); // pace so the printer keeps up
+      if (this.writeDelay) {
+        // Unacknowledged writes: deadline pacing (chunk n no earlier than
+        // t0 + n x delay) like the official PeriPage iOS app, so time spent in
+        // the write call doesn't slow the stream below the firmware's rate.
+        // Acknowledged writes keep the proven fixed gap (Android default).
+        const unacked = this._lastWriteMethod === 'withoutResponse';
+        const wait = unacked ? t0 + chunks * this.writeDelay - Date.now() : this.writeDelay;
+        if (wait > 0) await sleep(wait);
+      }
     }
     if (total >= 200) {
       const ms = Date.now() - t0;
-      const id = String(ch.uuid || '').slice(4, 8);
+      const id = canon(ch.uuid).slice(4, 8);
       const head = Array.from(bytes.subarray(0, 12), (x) => x.toString(16).padStart(2, '0')).join('');
       this._emit('iolog', { msg: `wrote ${total} B to ${id} in ${chunks} chunks, ${ms} ms (${ms ? Math.round(total / ms) : '∞'} KB/s) via ${this._lastWriteMethod}, starts ${head}` });
     }

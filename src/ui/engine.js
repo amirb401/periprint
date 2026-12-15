@@ -316,7 +316,7 @@ export async function createEngine({ settings }) {
     const t = protocol.PRINTER_TYPES[job.type] || protocol.PRINTER_TYPES.peripage;
     const pf = settings.get('printFormat');
     const framing = pf === 'classic' || pf === 'app' ? pf : (isBluefy ? 'app' : 'classic');
-    const opts = { concentration: job.concentration ?? 1, feedDots: job.feedDots ?? 80, stripeRows: settings.get('stripeRows'), framing };
+    const opts = { concentration: job.concentration ?? 1, feedDots: job.feedDots ?? 80, stripeRows: job.stripeRows ?? settings.get('stripeRows'), framing };
     if (t.buildPlan) {
       const plan = t.buildPlan(job.raster, job.rowBytes, job.height, opts);
       if (job.type !== 'phomemoT02') log('job', `format ${plan.framing || 'classic'}: ${job.height} rows, ${plan.stripes().length} block(s), feed ${opts.feedDots} dots`);
@@ -332,7 +332,7 @@ export async function createEngine({ settings }) {
   const qOpts = { recovery: queueMod?.RECOVERY_STRATEGIES?.includes?.(settings.get('recovery')) === false ? 'restartStripe' : settings.get('recovery'), stripeRows: settings.get('stripeRows'), fillSlackBytes: settings.get('fillSlackBytes'), onReboot: settings.get('onReboot'), rebootAfterMs: settings.get('rebootAfterMs') };
   if (queueMod?.PrintQueue) {
     try {
-      queue = new queueMod.PrintQueue({ transport, store: store || new storeMod.MemoryStore(), ...qOpts });
+      queue = new queueMod.PrintQueue({ transport, store: store || new storeMod.MemoryStore(), getPlanFor, ...qOpts });
       await queue.init();
       caps.queue = 'PrintQueue';
     } catch (e) {
