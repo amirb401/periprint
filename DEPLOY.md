@@ -186,14 +186,16 @@ phone ─► Worker /go/<source>/<gooId> ─(x-gateway-secret)─► Render gate
 ### One-time setup
 1. Generate a secret (32+ random chars), e.g. `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
 2. Render → **New → Blueprint** → pick this repo/branch. It reads `render.yaml`
-   (service `periprint-go-gateway`, Frankfurt, Starter plan, root `gateway/`).
+   (Oregon, Starter plan, root `gateway/`). The live service is
+   `https://smartprint-gointegration.onrender.com`, deployed from `main`.
+   Render can't change a service's region after creation.
    When asked, set **GATEWAY_SECRET** to the secret.
    Free instances sleep after 15 idle min and take ~1 min to wake, so avoid them for shows.
 3. Check it: `curl -H "x-gateway-secret: <secret>" https://<service>.onrender.com/go/last/99999` → JSON.
 4. Give the Worker the URL and secret:
    `npx wrangler secret put GO_GATEWAY_URL` (`https://<service>.onrender.com`) and
    `npx wrangler secret put GO_GATEWAY_SECRET` (add `--env dev` for the dev worker).
-5. Optionally, send Rotem the service's outbound IP ranges (Render dashboard →
+5. Optionally, send Rotem the service's (Oregon) outbound IP ranges (Render dashboard →
    service → **Connect → Outbound**) so he knows the traffic is PeriPrint's.
 
 ### Local testing

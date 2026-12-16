@@ -5,7 +5,7 @@ services:
   - type: web
     name: periprint-go-gateway
     runtime: node
-    region: frankfurt
+    region: oregon # live service: smartprint-gointegration.onrender.com
     # Free instances sleep after 15 idle minutes and take ~1 minute to wake,
     # which would make the first poll of a show time out. Starter stays on.
     plan: starter
