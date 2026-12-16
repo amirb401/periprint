@@ -1,0 +1,8 @@
+{
+  "name": "periprint-go-gateway",
+  "private": true,
+  "type": "module",
+  "description": "Server-to-server gateway between the PeriPrint Worker and the Go (11q.co) API. No dependencies.",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js" }
+}

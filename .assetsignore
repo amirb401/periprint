@@ -32,6 +32,8 @@ serve-https.mjs
 # uploaded as the Worker by wrangler — it must never also be served as a public
 # asset). tests/, docs/ and casing/ (printer-case CAD files) aren't part of the site.
 worker/
+gateway/
+render.yaml
 tests/
 docs/
 casing/

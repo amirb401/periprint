@@ -51,47 +51,44 @@ export default {
     if (url.pathname === '/relay' || url.pathname.startsWith('/relay/')) {
       return handleRelay(request, env, url);
     }
-    if (url.pathname.startsWith('/go/')) return handleGo(request, url);
+    if (url.pathname.startsWith('/go/')) return handleGo(request, url, env);
     // Safety net only — run_worker_first means non-relay paths never get here.
     return env.ASSETS.fetch(request);
   },
 };
 
-// ───────── Go (Goo, 11q.co) proxy ─────────
-// 11q.co sends no CORS headers, so the app can't call it from the browser.
-// GET /go/<source>/<gooId> -> the matching 11q.co endpoint. Allow-listed
-// paths only, GET only, nothing cached or stored.
-const GO_ORIGIN = 'https://11q.co';
+// ───────── Go (Goo, 11q.co) ─────────
+// Go is a server-to-server API (no CORS), and 11q.co redirects every request
+// that comes from a Cloudflare Worker, so this Worker never calls 11q.co itself.
+// GET /go/<source>/<gooId> is forwarded to the Go gateway (gateway/, on Render),
+// which makes the documented call and returns the JSON as-is. The app stays
+// same-origin, and the gateway only answers requests carrying GO_GATEWAY_SECRET.
+// Config (Worker secrets): GO_GATEWAY_URL, GO_GATEWAY_SECRET.
+const GO_SOURCES = new Set(['last', 'last-deleted', 'autofill', 'last-bd', 'last-deleted-bd', 'live-text']);
 const GO_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const GO_PATHS = {
-  last: (id) => `/api/last/${id}`,
-  'last-deleted': (id) => `/pro-api/${id}/last-deleted`,
-  autofill: (id) => `/pro-api/${id}/autofill`,
-  'last-bd': (id) => `/pro-api/${id}/last-bd`,
-  'last-deleted-bd': (id) => `/pro-api/${id}/last-deleted-bd`,
-  'live-text': (id) => `/api/live-text/${id}`,
-};
 const NO_STORE = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const goReply = (status, obj) => new Response(typeof obj === 'string' ? obj : json(obj), { status, headers: NO_STORE });
 
-async function handleGo(request, url) {
-  if (request.method !== 'GET') return new Response(json({ error: 'GET only' }), { status: 405, headers: NO_STORE });
+async function handleGo(request, url, env) {
+  if (request.method !== 'GET') return goReply(405, { error: 'GET only' });
   const [, , source, id, extra] = url.pathname.split('/');
-  const path = GO_PATHS[source];
-  if (!path || !GO_ID.test(id || '') || extra) return new Response(json({ error: 'bad go path' }), { status: 404, headers: NO_STORE });
+  if (!GO_SOURCES.has(source) || !GO_ID.test(id || '') || extra !== undefined) return goReply(404, { error: 'bad go path' });
+  const base = String(env.GO_GATEWAY_URL || '').replace(/\/+$/, '');
+  if (!base || !env.GO_GATEWAY_SECRET) return goReply(503, { error: 'go_gateway_missing' });
   try {
-    const res = await fetch(GO_ORIGIN + path(id), {
-      headers: { accept: 'application/json', 'user-agent': 'PeriPrint' },
+    const res = await fetch(`${base}/go/${source}/${id}`, {
+      headers: { accept: 'application/json', 'x-gateway-secret': env.GO_GATEWAY_SECRET },
       cf: { cacheTtl: 0, cacheEverything: false },
-      redirect: 'manual', // the API never redirects; a redirect means Go refused the request
-      signal: AbortSignal.timeout(8000),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
     });
-    if (res.status >= 300 && res.status < 400) {
-      return new Response(json({ error: 'go_redirected', status: res.status, location: res.headers.get('location') || '' }), { status: 502, headers: NO_STORE });
+    // Gateway problems (not Go's answers) get their own codes so the app can say which hop failed.
+    if (res.status === 401 || (res.status === 503 && /gateway_/.test(await res.clone().text()))) {
+      return goReply(502, { error: 'go_gateway_refused', status: res.status });
     }
-    const body = await res.text();
-    return new Response(body, { status: res.status, headers: NO_STORE });
-  } catch (e) {
-    return new Response(json({ error: 'go_unreachable' }), { status: 502, headers: NO_STORE });
+    return goReply(res.status, await res.text());
+  } catch {
+    return goReply(502, { error: 'go_gateway_unreachable' });
   }
 }
 
