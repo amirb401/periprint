@@ -92,6 +92,24 @@ test('Go errors keep their status and body (e.g. PRO required)', async () => {
   assert.match(body(r).error, /PRO/);
 });
 
+const challenge = { status: 403, headers: { 'content-type': 'text/html; charset=UTF-8', 'cf-mitigated': 'challenge' }, body: '<title>Just a moment...</title>' };
+
+test('a Cloudflare challenge is retried once and the real answer returned', async () => {
+  const u = upstream((url, n) => (n === 1 ? challenge : { body: { query: 'PrintTest1' } }));
+  const r = await gw(u).handle({ method: 'GET', path: '/go/last/99999', headers: auth });
+  assert.equal(r.status, 200);
+  assert.equal(body(r).query, 'PrintTest1');
+  assert.equal(u.calls.length, 2);
+});
+
+test('a challenge that persists becomes go_challenged, never HTML', async () => {
+  const u = upstream({ ...challenge, headers: { 'content-type': 'text/html' } }); // HTML 403 without the header
+  const r = await gw(u).handle({ method: 'GET', path: '/go/last/99999', headers: auth });
+  assert.equal(r.status, 502);
+  assert.equal(body(r).error, 'go_challenged');
+  assert.equal(u.calls.length, 2);
+});
+
 test('network failure is go_unreachable', async () => {
   const u = upstream(new Error('boom'));
   const r = await gw(u).handle({ method: 'GET', path: '/go/last/1', headers: auth });

@@ -47,17 +47,30 @@ export function createGoGateway({
   const recent = new Map(); // upstream URL -> { at, promise }
   let inFlight = 0;
 
+  // Cloudflare in front of 11q.co sometimes answers the first request on a new
+  // connection with a bot challenge (403 HTML, cf-mitigated: challenge); the
+  // next request goes through. Go's own errors are always JSON.
+  const isChallenge = (res) => res.headers.get('cf-mitigated') === 'challenge'
+    || ([403, 429, 503].includes(res.status) && /text\/html/i.test(res.headers.get('content-type') || ''));
+
   async function callGo(url) {
     try {
-      const res = await fetchFn(url, {
-        headers: { accept: 'application/json', 'user-agent': 'PeriPrint' },
-        redirect: 'manual', // the API never redirects; a redirect means Go refused us
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (res.status >= 300 && res.status < 400) {
-        return reply(502, { error: 'go_redirected', status: res.status, location: res.headers.get('location') || '' });
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetchFn(url, {
+          headers: { accept: 'application/json', 'user-agent': 'PeriPrint' },
+          redirect: 'manual', // the API never redirects; a redirect means Go refused us
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.status >= 300 && res.status < 400) {
+          return reply(502, { error: 'go_redirected', status: res.status, location: res.headers.get('location') || '' });
+        }
+        if (isChallenge(res)) {
+          await res.text().catch(() => {}); // drain so the connection is reused
+          if (attempt === 0) continue;
+          return reply(502, { error: 'go_challenged', status: res.status });
+        }
+        return reply(res.status, await res.text());
       }
-      return reply(res.status, await res.text());
     } catch {
       return reply(502, { error: 'go_unreachable' });
     }
