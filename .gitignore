@@ -15,3 +15,7 @@ Thumbs.db
 
 # Personal reference screenshot (nRF Connect GATT dump), not part of the app
 Phomemo.jpg
+
+# Python bytecode (tests/hw rig)
+__pycache__/
+*.pyc

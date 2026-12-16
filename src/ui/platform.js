@@ -9,9 +9,11 @@ const ua = String(nav.userAgent || '');
 
 export const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && (nav.maxTouchPoints || 0) > 1);
 export const hasBluetooth = !!nav.bluetooth;
-export const isBluefy = isIOS && hasBluetooth;
+// ?iphone forces the iPhone profile on any browser (testing only).
+const forceIphone = typeof location !== 'undefined' && /[?&]iphone\b/.test(location.search || '');
+export const isBluefy = (isIOS && hasBluetooth) || forceIphone;
 // Keep in step with VERSION in sw.js; logged at startup so a stale page is obvious.
-export const APP_VERSION = 'v24';
+export const APP_VERSION = 'v25';
 export const BLUEFY_APP_STORE = 'https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055';
 
 export function platformSummary() {

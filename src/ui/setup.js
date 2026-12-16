@@ -125,11 +125,11 @@ export function createSetup(ctl) {
     field('Model', modelSel, 'Sets the print width and resolution. Auto follows what the printer reports.'),
     detectedLine,
     concField,
-    field('Print speed', select('speedPreset', [
+    // iPhone has its own connection settings (see the iPhone section below).
+    isBluefy ? null : field('Print speed', select('speedPreset', [
       { value: 'reliable', label: 'Reliable (slowest, most compatible)' },
       { value: 'balanced', label: 'Balanced (recommended)' },
       { value: 'fast', label: 'Fast (auto-adjusts if the printer can’t keep up)' },
-      { value: 'iphone', label: 'iPhone (official PeriPage app settings)' },
       { value: 'custom', label: 'Custom (see Advanced)' },
     ]), 'If a print comes out blank or partial, or the printer disconnects, pick a slower setting.'),
     powerField,
@@ -393,16 +393,6 @@ export function createSetup(ctl) {
   const advanced = section('advanced', 'Advanced', () => (settings.get('speedPreset') === 'custom' ? 'Custom write settings' : 'Using the speed preset'), [
     h('p.field__hint', 'Changing any of these switches Print speed to Custom. Known-good: with response, 20 bytes, 10 ms.'),
     field('Write mode', wm),
-    field('Data channel', select('writePath', [
-      { value: 'auto', label: 'Auto (follows Print speed)' },
-      { value: 'uart', label: 'UART (49535343…8841, Android default)' },
-      { value: 'native', label: 'Native (ff02)' },
-    ], { onSet: () => toast('Reconnect the printer to switch channel') }), 'Which Bluetooth channel receives the print data. Takes effect on the next connect.'),
-    field('Print format', select('printFormat', [
-      { value: 'auto', label: 'Auto (official-app format on iPhone)' },
-      { value: 'classic', label: 'Classic (Android, proven)' },
-      { value: 'app', label: 'Official app format (single block + end command)' },
-    ]), 'How the print data is framed. Takes effect on the next print.'),
     field('Chunk size', h('div.num-wrap', chunk, h('span.num-unit', 'bytes')), 'Keep at 20 or below unless a larger Bluetooth packet size works.'),
     field('Delay between chunks', h('div.num-wrap', delay, h('span.num-unit', 'ms'))),
     field('Recovery padding', number('fillSlackBytes', { min: 0, max: 4096, step: 16, unit: 'bytes' }),
@@ -410,6 +400,39 @@ export function createSetup(ctl) {
     field('Printer not in the list?', h('button.btn', { type: 'button', disabled: !engine.bluetoothSupported, on: { click: () => connect(true) } }, 'Scan all Bluetooth devices'),
       'Shows every nearby device so you can pick the printer by hand.'),
   ]);
+
+  // ───────── iPhone connection (Bluefy only) ─────────
+  // Separate settings from Android's, so nothing tried here changes Android.
+  const runTest = (kind) => ctl.printerTest(kind).catch((e) => { toast(e.message); });
+  const iphone = isBluefy ? section('iphone', 'iPhone connection', () => {
+    const s = settings.all();
+    return `${s.iosChunkSize} B, ${s.iosWriteDelay} ms, ${s.iosWithResponse ? 'acked' : 'unacked'}, ${s.iosChannel}, ${s.iosFormat}`;
+  }, [
+    h('p.field__hint', 'iPhone only. Android keeps its own proven settings. Change one thing at a time, then use the printer tests below.'),
+    field('Write mode', select('iosWithResponse', [
+      { value: 'false', label: 'Without response (official iOS app)' },
+      { value: 'true', label: 'With response (each write confirmed)' },
+    ], { parse: (v) => v === 'true' })),
+    field('Chunk size', number('iosChunkSize', { min: 1, max: 512, step: 1, unit: 'bytes' }), 'This printer accepts at most 20 bytes per write on Android.'),
+    field('Delay between chunks', number('iosWriteDelay', { min: 0, max: 200, step: 1, unit: 'ms' })),
+    field('Pacing', select('iosPacing', [
+      { value: 'deadline', label: 'Steady rate (official iOS app)' },
+      { value: 'gap', label: 'Fixed gap after each write (Android)' },
+    ])),
+    field('Data channel', select('iosChannel', [
+      { value: 'native', label: 'ff02 (official iOS app)' },
+      { value: 'uart', label: 'UART 49535343…8841 (Android)' },
+    ], { onSet: () => toast('Reconnect the printer to switch channel') }), 'Takes effect on the next connect.'),
+    field('Print format', select('iosFormat', [
+      { value: 'classic', label: 'Classic (works from Android)' },
+      { value: 'app', label: 'Official app format (one block + end command)' },
+    ]), 'Takes effect on the next print.'),
+    field('Printer tests', h('div.btn-row',
+      h('button.btn', { type: 'button', on: { click: () => runTest('feed') } }, 'Feed paper'),
+      h('button.btn', { type: 'button', on: { click: () => runTest('line') } }, 'Black bar'),
+      h('button.btn', { type: 'button', on: { click: () => runTest('lineApp') } }, 'Black bar (app format)')),
+      'Tiny jobs sent straight to the printer. Feed paper = 3 bytes; a black bar is under 1 KB. The result goes to the log below.'),
+  ]) : null;
 
   // ───────── Diagnostics ─────────
   const logBox = h('pre.log', { tabindex: 0, 'aria-label': 'Diagnostics log' });
@@ -437,7 +460,7 @@ export function createSetup(ctl) {
   diagSect.addEventListener('toggle', () => { if (diagSect.open) paintLog(); });
 
   // Role-dependent visibility
-  const printerOnly = [printer, paper, look, hwSect, reliability, advanced];
+  const printerOnly = [printer, paper, look, hwSect, reliability, iphone, advanced].filter(Boolean);
   const paintRole = () => { for (const s of printerOnly) s.hidden = isRemote(); };
   settings.on('role', () => { paintRole(); paintRelay(); });
   paintRole();
@@ -455,7 +478,7 @@ export function createSetup(ctl) {
 
   const root = h('main.screen.setup#screen-setup', { 'aria-label': 'Setup', hidden: true },
     h('header.screen__head', h('h1.screen__title', 'Setup')),
-    h('div.screen__scroll', phone, printer, paper, look, hwSect, relay, reliability, advanced, diagSect,
+    h('div.screen__scroll', phone, printer, paper, look, hwSect, relay, reliability, iphone, isBluefy ? null : advanced, diagSect,
       h('p.foot', engine.mock ? `Demo mode: simulated printer${engine.mock === 'flaky' ? ' with link drops' : ''}.` : isBluefy ? 'Running in Bluefy on iPhone. Needs an internet connection to open (Bluefy can’t install it for offline use).' : 'Works offline once installed. Needs Chrome or Edge on Android (or Bluefy on iPhone) to talk to the printer.')));
 
   return {

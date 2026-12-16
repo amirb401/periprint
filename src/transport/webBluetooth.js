@@ -229,6 +229,7 @@ export class BleTransport extends EventTarget {
     if (t.chunkSize != null) this.chunkSize = Math.max(1, this.chunkSize | 0);
     if (t.withResponse != null) this.withResponse = !!t.withResponse;
     if (t.writePath != null) this.writePath = ['uart', 'native'].includes(t.writePath) ? t.writePath : 'auto';
+    if (t.pacing != null) this.pacing = t.pacing === 'deadline' ? 'deadline' : 'gap';
   }
 
   // probe: async (transport) => void — throw (or time out) = failure.
@@ -271,9 +272,8 @@ export class BleTransport extends EventTarget {
     // 0x180a Device Information: the PeriPage exposes it, and Bluefy rejects
     // getPrimaryServices() outright if any service on the device is undeclared.
     const optionalServices = [canon(UART.service), canon(NATIVE.service), canon(0x180a)];
-    // o.byService: match only on advertised service UUIDs (no name filters).
-    const namePrefixes = o.byService ? [] : o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
-    const services = (o.byService ? [NATIVE.service, UART.service] : o.services || []).map(canon);
+    const namePrefixes = o.namePrefixes?.length ? o.namePrefixes : NAME_PREFIXES;
+    const services = (o.services || []).map(canon);
     const filters = [
       ...namePrefixes.map((namePrefix) => ({ namePrefix })),
       ...services.map((s) => ({ services: [s] })),
@@ -528,7 +528,7 @@ export class BleTransport extends EventTarget {
         await this._raceLink(link, this._discover(server), this.discoverTimeoutMs, 'GATT discovery');
       } catch (e) { step('discovery FAILED', describeError(e)); throw e; }
       this._rxLogBudget = 40;
-      step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify; tuning: path pref ${this.writePath || 'auto'}, chunk ${Math.min(this.chunkSize, this.maxChunk)}, delay ${this.writeDelay} ms, ${this.withResponse ? 'with' : 'without'} response`);
+      step('discovery ok', `write ${this.path}, ${this.notifyChars.length} notify; tuning: path pref ${this.writePath || 'auto'}, chunk ${Math.min(this.chunkSize, this.maxChunk)}, delay ${this.writeDelay} ms, ${this.withResponse ? 'with' : 'without'} response, ${this.pacing || 'gap'} pacing`);
       if (link.dead) throw disconnectedError(0, link.reason);
       if (this._readyHook) {
         try {
@@ -809,12 +809,10 @@ export class BleTransport extends EventTarget {
       if (onProgress) { try { onProgress(off, total); } catch (e) { console.warn('[ble] onProgress threw', e); } }
       chunks++;
       if (this.writeDelay) {
-        // Unacknowledged writes: deadline pacing (chunk n no earlier than
-        // t0 + n x delay) like the official PeriPage iOS app, so time spent in
-        // the write call doesn't slow the stream below the firmware's rate.
-        // Acknowledged writes keep the proven fixed gap (Android default).
-        const unacked = this._lastWriteMethod === 'withoutResponse';
-        const wait = unacked ? t0 + chunks * this.writeDelay - Date.now() : this.writeDelay;
+        // 'deadline': chunk n no earlier than t0 + n x delay, so time spent in
+        // the write call doesn't slow the stream (the official iOS app's way).
+        // Only the iPhone profile sets pacing 'deadline'; Android keeps 'gap'.
+        const wait = this.pacing === 'deadline' ? t0 + chunks * this.writeDelay - Date.now() : this.writeDelay;
         if (wait > 0) await sleep(wait);
       }
     }

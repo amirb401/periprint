@@ -57,7 +57,6 @@ reliability, advanced, diagnostics log). Screenshots are in `docs/screenshots/`.
 | `src/relay/client.js`, `worker/` | Relay client + Cloudflare Worker / Durable Object rooms |
 | `src/ui/*`, `src/app.js`, `index.html`, `styles.css`, `sw.js` | app shell and screens |
 | `tests/*.test.mjs` | Node tests (`node --test tests/*.test.mjs`) |
-| `tests/render-harness.html` | browser centring/render harness |
 | `tests/hw/` | native BLE rig (Python `bleak`) to print and fault-inject on real hardware |
 | `docs/ARCHITECTURE.md` | module contract |
 

@@ -141,7 +141,7 @@ of the 20-byte MTU limit — that limit does not exist over Classic.
 - `README.md` — usage / hosting / show workflow.
 - `serve-https.mjs`, `.devcert/` — local HTTPS test server + self-signed cert.
 - Plan file: `C:\Users\amir.blizovsky\.claude\plans\let-s-brainstorm-something-i-have-declarative-scroll.md`
-- `Service1.jpg`, `Service2.jpg` — nRF Connect screenshots of the GATT layout.
+- `docs/gatt/Service1.jpg`, `docs/gatt/Service2.jpg` — nRF Connect screenshots of the GATT layout.
 
 ## Blockers & Issues
 - Windows desktop Chrome BLE unreliable (see Platform note). Use Android.

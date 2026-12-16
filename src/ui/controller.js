@@ -1,7 +1,7 @@
 // App controller: owns the live state (printer link, battery, relay link,
 // queue jobs) and every action the screens can trigger. Screens subscribe to
 // `change` events: detail.what = 'printer' | 'relay' | 'jobs' | 'remote' | 'check'.
-import { settings, tuning } from './settings.js';
+import { settings, tuning, iphoneTuning, IOS_KEYS } from './settings.js';
 import { log } from './diagnostics.js';
 import { describeError } from '../transport/webBluetooth.js';
 import { isBluefy } from './platform.js';
@@ -37,16 +37,6 @@ export class Controller extends EventTarget {
 
   // ───────────── boot ─────────────
   async start() {
-    // iPhone (Bluefy): start on acknowledged writes. Fast unacknowledged writes
-    // dropped the link mid-slip on the first iPhone test.
-    // iPhone (Bluefy): use the official PeriPage iOS app's transport settings
-    // (FF02, 96-byte unacknowledged writes at ~8 KB/s). Our Android defaults
-    // (UART, 20-byte writes) made the printer drop the link after ~3 s.
-    // V3 also resets the print format: v22/v23 never applied it (the queue
-    // ignored the app's planner), so testers flipped settings by hand.
-    if (isBluefy && !settings.get('_iosPresetV3')) {
-      settings.patch({ _iosPresetV2: true, _iosPresetV3: true, speedPreset: 'iphone', writePath: 'auto', printFormat: 'auto' });
-    }
     this.applyTuning();
     this.engine.keepAlive.persist?.().then((ok) => log('app', `persistent storage ${ok ? 'granted' : 'not granted'}`));
     if (this.engine.caps.store === 'memory' || this.engine.caps.queue === 'fallback') {
@@ -237,12 +227,31 @@ export class Controller extends EventTarget {
     } catch (e) { if (throwOnFail) throw e; }
   }
 
+  // iPhone and Android keep separate transport settings: Android uses the
+  // proven speed presets, iPhone (Bluefy) uses the ios* settings only.
   applyTuning() {
-    const t = tuning();
-    // iPhone (Bluefy): the printer ignores data on the UART channel there
-    // (a slip "printed" with nothing on paper); the official iOS app uses FF02.
-    if (isBluefy && (!t.writePath || t.writePath === 'auto')) t.writePath = 'native';
-    this.engine.transport.setTuning?.(t);
+    this.engine.transport.setTuning?.(isBluefy ? iphoneTuning() : tuning());
+  }
+
+  // iPhone diagnostics: send a tiny job straight to the printer (bypasses the
+  // queue) to bisect where printing breaks. 'feed' = 3 bytes (paper moves?),
+  // 'line' = one 8-row black bar in the classic format, 'lineApp' = the same
+  // bar in the official-app format.
+  async printerTest(kind) {
+    const P = this.engine.protocol;
+    const t = this.engine.transport;
+    if (t.state !== 'connected') throw new Error('Connect the printer first');
+    const rb = modelSpec(this.engine, this.s).rowBytes || 72;
+    const rows = 8;
+    const bar = new Uint8Array(rb * rows).fill(0xff);
+    let bytes;
+    if (kind === 'feed') bytes = P.buildFeed(120);
+    else if (kind === 'lineApp') bytes = P.buildAppJobPlan(bar, rb, rows, { concentration: 1, feedDots: 120 }).toBytes();
+    else bytes = P.buildPrintJob(bar, rb, rows, { concentration: 1, feed: 120 });
+    log('test', `printer test "${kind}": sending ${bytes.length} B`);
+    const t0 = Date.now();
+    await t.write(bytes);
+    log('test', `printer test "${kind}": sent in ${Date.now() - t0} ms — did paper move / a black bar print?`);
   }
 
   filters() {
@@ -641,7 +650,7 @@ export class Controller extends EventTarget {
   silentAudioActive() { return this.keepAwakeStatus().audio ?? silentAudioActive(); }
 
   _wireSettings() {
-    settings.on(['speedPreset', 'withResponse', 'chunkSize', 'writeDelay', 'writePath'], () => this.applyTuning());
+    settings.on(isBluefy ? IOS_KEYS : ['speedPreset', 'withResponse', 'chunkSize', 'writeDelay'], () => this.applyTuning());
     // A model/type/proportion change re-plans held jobs once per tick.
     let rt = false;
     settings.on(['model', 'printerType', 'rowScale'], (k) => {

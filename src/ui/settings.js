@@ -52,11 +52,14 @@ export const DEFAULTS = Object.freeze({
   goId: '',                 // the performer's Goo ID
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
-  printFormat: 'auto',      // PeriPage byte framing: auto (app on iPhone, classic elsewhere) | classic | app
-  writePath: 'auto',        // which characteristic gets the print data: auto (UART) | uart | native (ff02)
-  _iosSpeedSet: false,      // (obsolete) one-time Reliable switch on iPhone
-  _iosPresetV2: false,
-  _iosPresetV3: false,      // one-time: iPhone preset + print format auto re-applied (v24)      // one-time: iPhone (Bluefy) switched to the 'iphone' preset
+  // iPhone (Bluefy) only. Android never reads these: it keeps the proven
+  // speedPreset path below. See iphoneTuning().
+  iosWithResponse: false,   // unacknowledged writes (acked ones made the printer drop the iPhone link ~3 s in)
+  iosChunkSize: 20,         // this printer rejects ATT writes > 20 B (HANDOFF-v1); unacked big writes vanish silently
+  iosWriteDelay: 10,        // ms per chunk
+  iosPacing: 'deadline',    // deadline (chunk n at t0 + n x delay) | gap (fixed sleep after each write)
+  iosChannel: 'native',     // native (ff02, what the official iOS app uses) | uart (49535343…8841)
+  iosFormat: 'classic',     // classic (works on this printer from Android) | app (official-app framing)
   relayRoom: '',
   relaySecret: '',
   // Reliability
@@ -180,19 +183,26 @@ export const SPEED_PRESETS = {
   reliable: { withResponse: true, chunkSize: 20, writeDelay: 10 },
   balanced: { withResponse: false, chunkSize: 20, writeDelay: 8 }, // 8 ms printed cleanly on a real A6+
   fast: { withResponse: false, chunkSize: 180, writeDelay: 3 },
-  // iPhone (Bluefy): the official PeriPage iOS app's transport, as captured
-  // with PacketLogger (github.com/elkusbry/peripage-tool): FF02, write without
-  // response, 96-byte writes (firmware drops larger), ~8 KB/s. Slower pacing
-  // makes the firmware's receive buffer time out.
-  iphone: { withResponse: false, chunkSize: 96, writeDelay: 12, writePath: 'native' },
 };
 
 // Effective transport tuning for the current preset (or custom values).
+// Android / desktop: unchanged since it was proven on hardware.
 export function tuning() {
   const p = SPEED_PRESETS[state.speedPreset];
-  const base = p ? { ...p } : { withResponse: state.withResponse, chunkSize: state.chunkSize, writeDelay: state.writeDelay };
-  const wp = state.writePath && state.writePath !== 'auto' ? state.writePath : base.writePath || 'auto';
-  return { ...base, writePath: wp };
+  return p ? { ...p } : { withResponse: state.withResponse, chunkSize: state.chunkSize, writeDelay: state.writeDelay };
+}
+
+// iPhone (Bluefy) only: its own settings, so iPhone experiments can never
+// change what Android does.
+export const IOS_KEYS = ['iosWithResponse', 'iosChunkSize', 'iosWriteDelay', 'iosPacing', 'iosChannel'];
+export function iphoneTuning() {
+  return {
+    withResponse: !!state.iosWithResponse,
+    chunkSize: Math.max(1, Math.min(512, Number(state.iosChunkSize) || 20)),
+    writeDelay: Math.max(0, Math.min(200, Number(state.iosWriteDelay) || 0)),
+    pacing: state.iosPacing === 'gap' ? 'gap' : 'deadline',
+    writePath: state.iosChannel === 'uart' ? 'uart' : 'native',
+  };
 }
 
 window.addEventListener?.('pagehide', () => settings.flush());
