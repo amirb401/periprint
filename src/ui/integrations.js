@@ -1,6 +1,8 @@
-// Integrations tab. Go (Goo, 11q.co): arm before the effect; the first NEW
-// value from the configured source is printed as-is, then it disarms.
+// Routines tab. Self-working routines first, then integrations; each one is a
+// collapsible block.
 // Notes: a fake notes app for performing solo; "." after a word prints it.
+// Goo (11q.co): arm before the effect; the first NEW value from the configured
+// source is printed as-is, then it disarms.
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { field, select, section, seg } from './fields.js';
@@ -46,7 +48,7 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     return `${s.label} › ${f.label}`;
   };
 
-  const goSect = section('go', 'Go settings', () => (settings.get('goId') ? `ID ${settings.get('goId')}, ${label()}` : 'Not set up'), [
+  const goSect = section('go', 'Goo settings', () => (settings.get('goId') ? `ID ${settings.get('goId')}, ${label()}` : 'Not set up'), [
     field('Goo ID', idIn, 'The ID of your Goo page (the number or name in your Goo link).'),
     field('What to watch', srcSel, 'PRO sources need a Goo PRO account.'),
     field('What to print', fieldSel, 'Printed exactly as Go returns it, in your chosen font or handwriting.'),
@@ -89,6 +91,7 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
   };
   watcher.onState = (s) => {
     paint(s);
+    gooBlock.repaint(); // defined below; onState only fires after arming
     if (s.state === 'armed' && s.detail.startsWith('Waiting')) buzz('back');
     if (s.state === 'error') { log('go', s.detail, 'warn'); buzz('lost'); }
     if (s.state === 'arming') log('go', `arming ${settings.get('goSource')}/${settings.get('goField')}`);
@@ -99,15 +102,7 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
   });
   paint();
 
-  const armCard = h('div.card.go-card',
-    h('h2.card__title', 'Go'),
-    status,
-    what,
-    armBtn,
-    lastOut,
-    h('p.field__hint', 'Keep PeriPrint open while armed (it keeps the screen awake). If the phone locks or you switch apps, the watch pauses.'));
-
-  // ───────── Notes ─────────
+  // ───────── Notes (self-working routine) ─────────
   const notes = createNotes(ctl);
   const openNotes = () => {
     if (settings.get('role') !== 'remote' && !ctl.engine.transport?.connected) toast('Printer not connected: words will print when it reconnects');
@@ -117,19 +112,53 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
   demoIn.value = settings.get('notesDemo');
   demoIn.addEventListener('change', () => settings.set('notesDemo', demoIn.value));
   settings.on('notesDemo', (k, v) => { if (demoIn.value !== v) demoIn.value = v; });
-  const notesCard = h('div.card.go-card',
-    h('h2.card__title', 'Notes'),
-    h('p.field__hint', 'Perform without an assistant. Opens a notes app that looks like Samsung Notes. Write words one per line, as many as you like. When you type “.” right after a word, that word prints. The “.” is only the trigger: it disappears as soon as you type it.'),
-    h('button.btn.btn--primary.btn--block', { type: 'button', on: { click: openNotes } }, h('span', 'Open Notes')),
-    h('p.field__hint', 'To get back here, long-press ⋮ (top right). The phone’s Back button only goes from a note back to “All notes”, never out of Notes.'));
   const notesSect = section('notes', 'Notes settings', () => (settings.get('notesTheme') === 'auto' ? 'Theme follows the phone' : `${settings.get('notesTheme') === 'dark' ? 'Dark' : 'Light'} theme`), [
     field('Theme', seg('notesTheme', [{ value: 'auto', label: 'Phone' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }], { label: 'Notes theme' }), 'Match what your real Notes app looks like.'),
     field('Notes on the home screen', demoIn, 'One per line, as “Title: text” or just text. Notes you write during the show are kept until the page reloads.'),
   ]);
+  const notesBlock = block('notes', 'Notes', () => 'Samsung Notes look-alike', [
+    h('p.field__hint', 'Perform without an assistant. Opens a notes app that looks like Samsung Notes. Write words one per line, as many as you like. When you type “.” right after a word, that word prints. The “.” is only the trigger: it disappears as soon as you type it. The checkbox icon in the bottom bar shows a dot while printing and a tick when done.'),
+    h('button.btn.btn--primary.btn--block', { type: 'button', on: { click: openNotes } }, h('span', 'Open Notes')),
+    h('p.field__hint', 'To get back here, long-press ⋮ (top right). The phone’s Back button only goes from a note back to “All notes”, never out of Notes.'),
+    notesSect,
+  ]);
 
-  const root = h('main.screen.setup#screen-apps', { 'aria-label': 'Integrations', hidden: true },
-    h('header.screen__head', h('h1.screen__title', 'Integrations')),
-    h('div.screen__scroll', notesCard, notesSect, armCard, goSect));
+  // ───────── Goo (integration) ─────────
+  const gooBlock = block('goo', 'Goo', () => `${lampText.textContent}${settings.get('goId') ? '' : ', not set up'}`, [
+    status,
+    what,
+    armBtn,
+    lastOut,
+    h('p.field__hint', 'Keep PeriPrint open while armed (it keeps the screen awake). If the phone locks or you switch apps, the watch pauses.'),
+    goSect,
+  ]);
 
-  return { el: root, watcher, notes, refresh: () => paint() };
+  const root = h('main.screen.setup#screen-apps', { 'aria-label': 'Routines', hidden: true },
+    h('header.screen__head', h('h1.screen__title', 'Routines')),
+    h('div.screen__scroll',
+      h('h2.group-title', 'Self-working'),
+      notesBlock,
+      h('h2.group-title', 'Integrations'),
+      gooBlock));
+
+  return { el: root, watcher, notes, refresh: () => { paint(); gooBlock.repaint(); } };
+}
+
+// A routine or integration: a card whose title row collapses it. The open/closed
+// state is remembered on this phone.
+const BLOCKS_KEY = 'periprint.blocks';
+function blockState() { try { return JSON.parse(localStorage.getItem(BLOCKS_KEY) || '{}') || {}; } catch { return {}; } }
+function block(id, title, summaryFn, children) {
+  const saved = blockState()[id];
+  const summary = h('span.block__summary');
+  const det = h('details.block', { id: `block-${id}`, open: saved == null ? true : !!saved },
+    h('summary.block__head', h('span.block__title', title), summary, h('span.sect__chev', { 'aria-hidden': 'true' })),
+    h('div.block__body', children));
+  det.addEventListener('toggle', () => {
+    try { localStorage.setItem(BLOCKS_KEY, JSON.stringify({ ...blockState(), [id]: det.open })); } catch { /* private mode */ }
+  });
+  const paint = () => { summary.textContent = summaryFn ? summaryFn() : ''; };
+  settings.subscribe(paint);
+  paint();
+  return Object.assign(det, { repaint: paint });
 }

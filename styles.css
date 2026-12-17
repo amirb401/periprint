@@ -668,3 +668,16 @@ body.kb-open .nt-toolbar { padding-bottom: 0; }
 .nt-ico--undo { color: var(--nt-undo); }
 .nt-mark-dot, .nt-mark-tick { display: none; }
 .nt-tool[data-mark="busy"] .nt-mark-dot, .nt-tool[data-mark="done"] .nt-mark-tick { display: inline; }
+
+/* Routines tab: group headings and collapsible blocks (one per routine/integration) */
+.group-title { margin: 18px 2px 8px; font: 600 13px var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.group-title:first-child { margin-top: 6px; }
+.block { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); }
+.block__head { display: flex; align-items: center; gap: 12px; min-height: var(--tap); padding: 10px 16px; cursor: pointer; list-style: none; }
+.block__head::-webkit-details-marker { display: none; }
+.block__title { font: 600 20px/1.2 var(--serif); color: var(--text); flex: none; }
+.block__summary { flex: 1; min-width: 0; text-align: right; color: var(--text-3); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.block[open] > .block__head .sect__chev { transform: rotate(225deg) translate(-2px, -2px); }
+.block__body { display: grid; gap: 12px; padding: 0 16px 16px; }
+.block__body > .sect { border-top: 1px solid var(--line); border-bottom: 0; margin-top: 4px; }
+.block__body > .sect > .sect__body { padding-bottom: 6px; }

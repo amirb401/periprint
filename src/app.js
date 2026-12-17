@@ -18,7 +18,7 @@ import { loadGlyphs, bindHandwriting } from './ui/handwriting.js';
 const TABS = [
   { key: 'stage', label: 'Stage', icon: 'stage' },
   { key: 'check', label: 'Check', icon: 'checklist' },
-  { key: 'apps', label: 'Go', icon: 'plug' },
+  { key: 'apps', label: 'Routines', icon: 'plug' },
   { key: 'setup', label: 'Setup', icon: 'gear' },
 ];
 

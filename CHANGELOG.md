@@ -16,6 +16,7 @@ Enforced by `scripts/version-check.mjs`, which runs:
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
 ## v27 · 2026-12-17
+- The "Go" tab is now **Routines**: "Self-working" (Notes) first, then "Integrations" (Goo). Each routine/integration is a collapsible card, remembered per phone; its settings fold inside it.
 - Notes: the toolbar checkbox is now a print light: empty → dot while printing → tick when the slip is done (failed/cancelled goes back to empty).
 - Notes: no longer asks for full screen, so Chrome's "drag to exit full screen" banner doesn't cover the new-note button.
 - Release guard: every deploy must bump the version and add a changelog entry (`scripts/version-check.mjs`, pre-push hook, deploy scripts).
