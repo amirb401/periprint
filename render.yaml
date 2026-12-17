@@ -1,0 +1,25 @@
+# Render Blueprint for the Go gateway (gateway/). The rest of PeriPrint (site +
+# Relay) stays on Cloudflare; only the server-to-server call to 11q.co runs here,
+# because 11q.co refuses requests from Cloudflare Workers.
+services:
+  - type: web
+    name: periprint-go-gateway
+    runtime: node
+    region: oregon # live service: smartprint-gointegration.onrender.com
+    # Free instances sleep after 15 idle minutes and take ~1 minute to wake,
+    # which would make the first poll of a show time out. Starter stays on.
+    plan: starter
+    rootDir: gateway
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - gateway/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Same value as the Worker secret GO_GATEWAY_SECRET (32+ random chars).
+      - key: GATEWAY_SECRET
+        sync: false

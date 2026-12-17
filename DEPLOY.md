@@ -162,3 +162,43 @@ Close codes: 4001 bad secret (don't retry), 4002 bad/missing hello, 4003 replace
 by the same client's newer socket, 4004 stale (no ping/message for 50 s).
 Pairing link: `https://<host>/#relay=<room>.<secret>[&role=sender]`
 (see `makePairingLink` / `parsePairingLink` in `src/relay/client.js`).
+
+---
+
+## Go gateway (Render)
+
+Go (Goo, 11q.co) is a **server-to-server** API: no CORS, so the browser can't
+call it, and 11q.co redirects every request that comes from a Cloudflare Worker
+(tested: any User-Agent or headers gets a 302 to YouTube). So the call to Go
+runs on a small Node service on Render (`gateway/`), and the Worker forwards to it:
+
+```
+phone ─► Worker /go/<source>/<gooId> ─(x-gateway-secret)─► Render gateway ─► https://11q.co/...
+```
+
+- The gateway is stateless and multi-user: each request carries its own Goo ID,
+  nothing is stored, and nothing but status and timing is logged (no IDs or bodies).
+- Identical requests for the **same** ID within 300 ms share one call to Go.
+  IDs never share. At most 100 calls to Go run at once.
+- The gateway refuses everything without the shared secret, and with no secret
+  configured it refuses everything (fails closed). `/healthz` is public.
+
+### One-time setup
+1. Generate a secret (32+ random chars), e.g. `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+2. Render → **New → Blueprint** → pick this repo/branch. It reads `render.yaml`
+   (Oregon, Starter plan, root `gateway/`). The live service is
+   `https://smartprint-gointegration.onrender.com`, deployed from `main`.
+   Render can't change a service's region after creation.
+   When asked, set **GATEWAY_SECRET** to the secret.
+   Free instances sleep after 15 idle min and take ~1 min to wake, so avoid them for shows.
+3. Check it: `curl -H "x-gateway-secret: <secret>" https://<service>.onrender.com/go/last/99999` → JSON.
+4. Give the Worker the URL and secret:
+   `npx wrangler secret put GO_GATEWAY_URL` (`https://<service>.onrender.com`) and
+   `npx wrangler secret put GO_GATEWAY_SECRET` (add `--env dev` for the dev worker).
+5. Optionally, send Rotem the service's (Oregon) outbound IP ranges (Render dashboard →
+   service → **Connect → Outbound**) so he knows the traffic is PeriPrint's.
+
+### Local testing
+`cd gateway && GATEWAY_SECRET=<16+ chars> PORT=10077 node server.js`, then
+`npx wrangler dev --var GO_GATEWAY_URL:http://127.0.0.1:10077 --var GO_GATEWAY_SECRET:<same>`.
+Tests: `node --test tests/*.test.mjs`.

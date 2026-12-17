@@ -92,6 +92,9 @@ export function readGo(source, json, field) {
     const msg = str(json.error || json.message);
     if (/^no last/i.test(msg)) return { sig: '', value: '', error: '', fatal: false };
     if (msg === 'go_redirected') return { sig: '', value: '', error: 'Go refused the request from PeriPrint’s server (redirected it)', fatal: true };
+    if (msg === 'go_gateway_missing' || msg === 'go_gateway_refused') return { sig: '', value: '', error: 'PeriPrint’s Go connection isn’t set up on this site yet', fatal: true };
+    if (msg === 'go_challenged') return { sig: '', value: '', error: 'Go is busy', fatal: false, net: true };
+    if (msg === 'go_gateway_unreachable' || msg === 'go_unreachable' || msg === 'gateway_busy') return { sig: '', value: '', error: 'Go connection unreachable', fatal: false, net: true };
     const fatal = /pro status|invalid goo_id/i.test(msg);
     return { sig: '', value: '', error: fatal && /pro/i.test(msg) ? 'This Goo ID isn’t PRO (or the ID is wrong)' : msg || 'Go returned an error', fatal };
   }

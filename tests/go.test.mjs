@@ -136,6 +136,16 @@ test('an HTML answer (site without the /go proxy) is a clear, fatal error', asyn
   assert.match(r.error, /no Go connection/);
 });
 
+test('gateway hiccups (challenge, unreachable) are temporary, not fatal', () => {
+  for (const error of ['go_challenged', 'go_gateway_unreachable', 'go_unreachable']) {
+    const r = readGo('last', { error });
+    assert.equal(r.fatal, false, error);
+    assert.equal(r.net, true, error);
+    assert.ok(r.error, error);
+  }
+  assert.equal(readGo('last', { error: 'go_gateway_missing' }).fatal, true);
+});
+
 test('a Go redirect reported by the proxy is fatal with a clear message', () => {
   const r = readGo('last', { error: 'go_redirected', status: 302, location: 'https://www.youtube.com/watch?v=x' });
   assert.equal(r.fatal, true);
