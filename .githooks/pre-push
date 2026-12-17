@@ -1,0 +1,22 @@
+#!/bin/sh
+# Pushing main deploys production: refuse unless the pushed commit bumps the
+# version and CHANGELOG.md has an entry for it (scripts/version-check.mjs).
+# Enable once per clone: git config core.hooksPath .githooks
+ZERO=0000000000000000000000000000000000000000
+GIT_DIR=$(git rev-parse --absolute-git-dir); export GIT_DIR
+while read local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] || continue
+  [ "$local_sha" = "$ZERO" ] && continue
+  tmp=$(mktemp -d)
+  # Check the files as they are in the pushed commit, not the working tree.
+  git archive "$local_sha" sw.js src/ui/platform.js CHANGELOG.md scripts/version-check.mjs | tar -x -C "$tmp" || { rm -rf "$tmp"; exit 1; }
+  if [ "$remote_sha" = "$ZERO" ]; then
+    node "$tmp/scripts/version-check.mjs"
+  else
+    node "$tmp/scripts/version-check.mjs" --against-sha "$remote_sha"
+  fi
+  rc=$?
+  rm -rf "$tmp"
+  [ $rc -eq 0 ] || { echo "pre-push: push to main blocked (see above)." >&2; exit 1; }
+done
+exit 0

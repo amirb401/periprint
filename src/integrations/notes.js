@@ -40,3 +40,13 @@ export function parseDemoNotes(src) {
     return i > 0 ? { title: l.slice(0, i).trim(), body: l.slice(i + 1).trim() } : { title: '', body: l };
   });
 }
+
+// The toolbar checkbox doubles as a print light: empty = nothing printing,
+// dot = on its way, tick = on paper. Statuses come from the local print queue
+// (queued/sending/paused/done) or from the relay when this phone is a remote
+// (pending/received/printing/printed). Failed or cancelled goes back to empty.
+const BUSY = new Set(['queued', 'sending', 'paused', 'pending', 'received', 'printing']);
+const DONE = new Set(['done', 'printed']);
+export function printMark(status) {
+  return DONE.has(status) ? 'done' : BUSY.has(status) ? 'busy' : 'idle';
+}

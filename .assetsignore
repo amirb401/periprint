@@ -64,3 +64,7 @@ id_ed25519*
 *password*
 *.token
 auth.json
+
+# Release tooling (version guard, git hooks): not part of the site.
+scripts/
+.githooks

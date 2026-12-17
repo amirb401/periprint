@@ -666,3 +666,5 @@ body.kb-open .nt-toolbar { padding-bottom: 0; }
 .nt-tool { width: calc(var(--nu) * 56); height: calc(var(--nu) * 56); display: grid; place-items: center; }
 .nt-tool--text { width: auto; font-size: calc(var(--nu) * 40); white-space: nowrap; }
 .nt-ico--undo { color: var(--nt-undo); }
+.nt-mark-dot, .nt-mark-tick { display: none; }
+.nt-tool[data-mark="busy"] .nt-mark-dot, .nt-tool[data-mark="done"] .nt-mark-tick { display: inline; }

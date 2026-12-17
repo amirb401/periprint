@@ -1,0 +1,30 @@
+# PeriPrint changelog
+
+Every deploy (push to `main` = production, `npm run deploy:dev` = dev) ships a
+**new version** with a section here. The version appears in two places that
+must match: `VERSION` in `sw.js` and `APP_VERSION` in `src/ui/platform.js`.
+The app logs it at startup (Setup → Diagnostics, first line), so you can see
+which build a phone is running.
+
+Release commits start with the version (`v27: …`), so
+`git log --oneline --grep "^v27:"` finds one, and `git revert <sha>` undoes it.
+
+Enforced by `scripts/version-check.mjs`, which runs:
+- in the tests (`node --test tests/*.test.mjs`): the two versions match and have a section here;
+- in `npm run deploy` / `npm run deploy:dev`: the version also differs from the one live on that site;
+- in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
+  Enable the hook once per clone: `git config core.hooksPath .githooks`.
+
+## v27 · 2026-12-17
+- Notes: the toolbar checkbox is now a print light: empty → dot while printing → tick when the slip is done (failed/cancelled goes back to empty).
+- Notes: no longer asks for full screen, so Chrome's "drag to exit full screen" banner doesn't cover the new-note button.
+- Release guard: every deploy must bump the version and add a changelog entry (`scripts/version-check.mjs`, pre-push hook, deploy scripts).
+- Fixed: the version logged at startup (`APP_VERSION`) had fallen behind `sw.js` (showed v25 on the v26 build).
+
+## v26 · 2026-12-17
+- New: Notes mode (Go tab → Open Notes). A Samsung Notes look-alike for performing solo; typing "." right after a word prints that word, and the "." is removed so the audience never sees it. The same word won't print twice within 3 s. Back never leaves Notes; long-press ⋮ exits. Theme and home-screen notes in Notes settings.
+- New: Setup → Diagnostics → Copy settings (JSON, without the relay pairing).
+- Merged the Go gateway work from `main` (Go calls 11q.co through a Render gateway).
+
+## v25 and earlier
+Not tracked here; see `git log`.

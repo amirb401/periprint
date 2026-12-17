@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lastWord, periodFired, parseDemoNotes, stripTrigger } from '../src/integrations/notes.js';
+import { lastWord, periodFired, parseDemoNotes, stripTrigger, printMark } from '../src/integrations/notes.js';
 
 test('lastWord: last word of the last non-empty line, punctuation stripped', () => {
   assert.equal(lastWord('apple\nbanana\ncherry.'), 'cherry');
@@ -48,4 +48,10 @@ test('stripTrigger: removes the trigger "." and anything the keyboard added afte
   assert.equal(stripTrigger('Ocean\nWatermelon.'), 'Ocean\nWatermelon');
   assert.equal(stripTrigger('Ocean\nWatermelon. '), 'Ocean\nWatermelon');
   assert.equal(stripTrigger('Ocean\nWatermelon'), 'Ocean\nWatermelon');
+});
+
+test('printMark: checkbox state from a job status (local queue or relay)', () => {
+  for (const s of ['queued', 'sending', 'paused', 'pending', 'received', 'printing']) assert.equal(printMark(s), 'busy', s);
+  for (const s of ['done', 'printed']) assert.equal(printMark(s), 'done', s);
+  for (const s of ['failed', 'cancelled', undefined, null, '']) assert.equal(printMark(s), 'idle', String(s));
 });
