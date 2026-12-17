@@ -29,6 +29,7 @@ const REQUIRED = [
   './src/core/store.js',
   './src/core/printQueue.js',
   './src/core/keepAlive.js',
+  './src/core/devSeed.js',
   './src/relay/client.js',
   './src/integrations/go.js',
   './src/integrations/notes.js',

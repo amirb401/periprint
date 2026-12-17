@@ -16,6 +16,8 @@ Enforced by `scripts/version-check.mjs`, which runs:
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
 ## v27 · 2026-12-17
+- Handwriting look: letter gaps inside a word are now set by the nearest ink of the two neighbours (min ~0.03 em, max ~0.25 em, varied per letter). Fixes the wide holes beside letters that overhang their advance, e.g. Gveret Levin's ת and ל: in "אלגוריתם" the gaps at ם–ת and ל–א were ~0.55–0.6 em, about 4× the rest. Gaps between words are unchanged.
+- Dev site (periprint-dev) starts from the production settings (font Caveat, size 31, scatter 50, tilt 6.5°, tear gap 8 mm, …), applied once per phone over what dev had saved (`src/core/devSeed.js`). Production is untouched.
 - The "Go" tab is now **Routines**: "Self-working" (Notes) first, then "Integrations" (Goo). Each routine/integration is a collapsible card, remembered per phone; its settings fold inside it.
 - Notes: the toolbar checkbox is now a print light: empty → dot while printing → tick when the slip is done (failed/cancelled goes back to empty).
 - Notes: no longer asks for full screen, so Chrome's "drag to exit full screen" banner doesn't cover the new-note button.

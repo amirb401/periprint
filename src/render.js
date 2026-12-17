@@ -377,7 +377,42 @@ function renderGlyph(glyph, face, px, rot, sc, sx, delta) {
   if (!bb) return { canvas: null, cx: 0, cy: 0, adv };
   const crop = makeCanvas(bb.w, bb.h);
   ctx2d(crop).drawImage(c, bb.x, bb.y, bb.w, bb.h, 0, 0, bb.w, bb.h);
-  return { canvas: crop, cx: cx - bb.x, cy: cy - bb.y, adv };
+  return { canvas: crop, cx: cx - bb.x, cy: cy - bb.y, adv, prof: rowProfile(crop) };
+}
+
+// Per row: leftmost and rightmost ink column (-1 = empty row).
+function rowProfile(canvas) {
+  const w = canvas.width, h = canvas.height;
+  const d = ctx2d(canvas).getImageData(0, 0, w, h).data;
+  const L = new Int16Array(h).fill(-1), R = new Int16Array(h).fill(-1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0, i = y * w * 4; x < w; x++, i += 4) {
+      if (isInk(d, i, 128000)) { if (L[y] < 0) L[y] = x; R[y] = x; }
+    }
+  }
+  return { L, R };
+}
+
+// Visible air between two placed glyphs (a left of b, final pixel coords):
+// the smallest horizontal distance from a's ink to b's ink over rows that are
+// within `tol` px of each other. Falls back to the box gap when no ink rows
+// come that close (e.g. a small high mark next to a low one).
+function inkGap(a, b, tol) {
+  let best = Infinity;
+  const ha = a.g.canvas.height, hb = b.g.canvas.height;
+  for (let ya = 0; ya < ha; ya++) {
+    const ra = a.g.prof.R[ya];
+    if (ra < 0) continue;
+    const Y = a.top + ya;
+    const right = a.left + ra;
+    for (let yb = Math.max(0, Y - tol - b.top); yb <= Math.min(hb - 1, Y + tol - b.top); yb++) {
+      const lb = b.g.prof.L[yb];
+      if (lb < 0) continue;
+      const gap = b.left + lb - right - 1;
+      if (gap < best) best = gap;
+    }
+  }
+  return Number.isFinite(best) ? best : b.left - (a.left + a.g.canvas.width);
 }
 
 /**
@@ -388,9 +423,10 @@ function renderGlyph(glyph, face, px, rot, sc, sx, delta) {
  *                     slow drift along the line (a hand, not noise), plus a
  *                     whole-line tilt of ~0.08°·scatter (≤ 4°).
  *   0/0 = perfectly aligned glyphs.
- * After scattering, neighbours are pushed apart until their ink boxes have
- * ≥ 0.03 em + 1 px of air, so letters never touch or overlap. Deterministic
- * per seed. Returns { canvas, left, top } like rasterLine.
+ * After scattering, each gap inside a word is set by the nearest ink of the
+ * two neighbours: at least 0.03 em + 1 px (letters never touch) and at most
+ * ~0.25 em (no holes beside overhanging letters). Words keep a 0.3 em gap.
+ * Deterministic per seed. Returns { canvas, left, top } like rasterLine.
  */
 function rasterLineGlyphs(line, fontCss, px, { seed = 1, delta = 0, variation = 1, scatter = 25, direction = 'auto', tiltDeg = null } = {}) {
   const items = lineItems(line, fontCss, direction);
@@ -427,22 +463,43 @@ function rasterLineGlyphs(line, fontCss, px, { seed = 1, delta = 0, variation = 
     gi++;
   }
   if (!placed.length) return null;
-  // Never let neighbours touch: push right until ink boxes have air between them.
-  // Across a space, keep a visible word gap (slanted hands overhang into it).
-  const minGap = px * 0.03 + 1, wordGap = px * 0.3;
-  for (let i = 1; i < placed.length; i++) {
-    const a = placed[i - 1], b = placed[i];
-    const aRight = a.x - a.g.cx + a.g.canvas.width;
-    const bLeft = b.x - b.g.cx;
-    const need = aRight + (b.afterSpace ? wordGap : minGap) + Math.abs(Math.sin(tilt) * (b.y - a.y)) - bLeft;
-    if (need > 0) for (let j = i; j < placed.length; j++) placed[j].x += need;
-  }
-  // Rigid line tilt about the pen origin (glyphs were already drawn tilted).
+  // Spacing. Positions so far follow the font's advances, which says little
+  // about where the ink is: some faces (Gveret Levin's ת and ל) overhang their
+  // advance by 2-3x. Within a word, set each gap by the nearest INK of the two
+  // neighbours: at least minGap (never touching), at most maxGap (no holes in
+  // the word; real-print feedback 2026-12-17: gaps of ~0.6 em beside ת/ל looked
+  // fake). Across a space, keep a visible word gap by ink box as before
+  // (slanted hands overhang into it).
   const cs = Math.cos(tilt), sn = Math.sin(tilt);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of placed) {
+  const setPos = (p) => {
     const X = p.x * cs - p.y * sn, Y = p.x * sn + p.y * cs;
     p.left = Math.round(X - p.g.cx); p.top = Math.round(Y - p.g.cy);
+  };
+  const shiftFrom = (i, d) => { for (let j = i; j < placed.length; j++) { placed[j].x += d; setPos(placed[j]); } };
+  const minGap = px * 0.03 + 1, wordGap = px * 0.3, tol = Math.max(2, Math.round(px * 0.1));
+  for (const p of placed) setPos(p);
+  for (let i = 1; i < placed.length; i++) {
+    const a = placed[i - 1], b = placed[i];
+    if (b.afterSpace) {
+      const need = a.left + a.g.canvas.width + wordGap - b.left;
+      if (need > 0) shiftFrom(i, need / cs);
+      continue;
+    }
+    const maxGap = px * (0.22 + 0.06 * rand()); // a hand isn't perfectly even
+    for (let k = 0; k < 3; k++) { // moving along a tilted line shifts rows a little: re-measure
+      const g = inkGap(a, b, tol);
+      const want = Math.min(maxGap, Math.max(minGap, g));
+      if (Math.abs(want - g) < 1) break;
+      shiftFrom(i, (want - g) / cs);
+    }
+    // Pulling in must not run into the glyph before `a` (e.g. past a small י).
+    if (i >= 2 && !placed[i - 1].afterSpace) {
+      const g2 = inkGap(placed[i - 2], b, tol);
+      if (g2 < minGap) shiftFrom(i, (minGap - g2) / cs);
+    }
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of placed) {
     minX = Math.min(minX, p.left); minY = Math.min(minY, p.top);
     maxX = Math.max(maxX, p.left + p.g.canvas.width); maxY = Math.max(maxY, p.top + p.g.canvas.height);
   }

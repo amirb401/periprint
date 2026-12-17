@@ -2,6 +2,8 @@
 // one-time migration from the v1 individual keys. Tiny pub/sub so screens can
 // react to changes without knowing about each other.
 
+import { applyDevSeed } from '../core/devSeed.js';
+
 const KEY = 'periprint.settings.v2';
 
 export const DEFAULTS = Object.freeze({
@@ -138,6 +140,11 @@ function load() {
     // v4: half-size default writing (real-print feedback: too big, too slow).
     if (data.sizePct == null || Number(data.sizePct) >= 50) data = { ...data, sizePct: 30 };
     data._lookV = 4;
+    if (ls) try { ls.setItem(KEY, JSON.stringify({ ...DEFAULTS, ...data })); } catch { /* ignore */ }
+  }
+  const seeded = applyDevSeed(data);
+  if (seeded !== data) {
+    data = seeded;
     if (ls) try { ls.setItem(KEY, JSON.stringify({ ...DEFAULTS, ...data })); } catch { /* ignore */ }
   }
   return { ...DEFAULTS, ...data };
