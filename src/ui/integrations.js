@@ -1,8 +1,10 @@
-// Integrations tab. First one: Go (Goo, 11q.co). Arm before the effect; the
-// first NEW value from the configured source is printed as-is, then it disarms.
+// Integrations tab. Go (Goo, 11q.co): arm before the effect; the first NEW
+// value from the configured source is printed as-is, then it disarms.
+// Notes: a fake notes app for performing solo; "." after a word prints it.
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
-import { field, select, section } from './fields.js';
+import { field, select, section, seg } from './fields.js';
+import { createNotes } from './notes.js';
 import { log } from './diagnostics.js';
 import { buzz } from './haptics.js';
 import { GoWatcher, GO_SOURCES, GO_ID_RE, fieldsFor, defaultFieldFor, validField, sourceFor } from '../integrations/go.js';
@@ -105,9 +107,29 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     lastOut,
     h('p.field__hint', 'Keep PeriPrint open while armed (it keeps the screen awake). If the phone locks or you switch apps, the watch pauses.'));
 
+  // ───────── Notes ─────────
+  const notes = createNotes(ctl);
+  const openNotes = () => {
+    if (settings.get('role') !== 'remote' && !ctl.engine.transport?.connected) toast('Printer not connected: words will print when it reconnects');
+    notes.open();
+  };
+  const demoIn = h('textarea.text-field.notes-demo', { rows: 4, dir: 'auto', spellcheck: 'false', 'aria-label': 'Notes on the home screen' });
+  demoIn.value = settings.get('notesDemo');
+  demoIn.addEventListener('change', () => settings.set('notesDemo', demoIn.value));
+  settings.on('notesDemo', (k, v) => { if (demoIn.value !== v) demoIn.value = v; });
+  const notesCard = h('div.card.go-card',
+    h('h2.card__title', 'Notes'),
+    h('p.field__hint', 'Perform without an assistant. Opens a notes app that looks like Samsung Notes. Write words one per line, as many as you like. When you type “.” right after a word, that word prints. The “.” is only the trigger: it disappears as soon as you type it.'),
+    h('button.btn.btn--primary.btn--block', { type: 'button', on: { click: openNotes } }, h('span', 'Open Notes')),
+    h('p.field__hint', 'To get back here, long-press ⋮ (top right). The phone’s Back button only goes from a note back to “All notes”, never out of Notes.'));
+  const notesSect = section('notes', 'Notes settings', () => (settings.get('notesTheme') === 'auto' ? 'Theme follows the phone' : `${settings.get('notesTheme') === 'dark' ? 'Dark' : 'Light'} theme`), [
+    field('Theme', seg('notesTheme', [{ value: 'auto', label: 'Phone' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }], { label: 'Notes theme' }), 'Match what your real Notes app looks like.'),
+    field('Notes on the home screen', demoIn, 'One per line, as “Title: text” or just text. Notes you write during the show are kept until the page reloads.'),
+  ]);
+
   const root = h('main.screen.setup#screen-apps', { 'aria-label': 'Integrations', hidden: true },
     h('header.screen__head', h('h1.screen__title', 'Integrations')),
-    h('div.screen__scroll', armCard, goSect));
+    h('div.screen__scroll', notesCard, notesSect, armCard, goSect));
 
-  return { el: root, watcher, refresh: () => paint() };
+  return { el: root, watcher, notes, refresh: () => paint() };
 }

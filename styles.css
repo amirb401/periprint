@@ -589,3 +589,80 @@ input[type="range"]:disabled { opacity: 0.35; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 
 .link-btn--warn { color: var(--hold); }
+
+/* ───────── Notes routine: Samsung Notes look-alike (geometry from Mirroid, S25+ at 1080 px) ───────── */
+.nt {
+  --nu: calc(min(100vw, 540px) / 1080); /* one reference px */
+  position: fixed; left: 0; right: 0; top: var(--app-top, 0); height: var(--app-h, 100dvh);
+  z-index: 100; overflow: hidden;
+  font-family: "SamsungOne", "Samsung Sans", Roboto, system-ui, sans-serif;
+  background: var(--nt-bg); color: var(--nt-text);
+  -webkit-tap-highlight-color: transparent; user-select: none;
+  --nt-bg: #000; --nt-text: #dadada; --nt-title: #eee; --nt-home-title: #eee; --nt-ph: #656565;
+  --nt-sub: #8d8d8d; --nt-divider: #434343; --nt-toolbar: #252525; --nt-icon: #fcfcfc; --nt-undo: #fcfcfc;
+  --nt-handle: #4d4d4d; --nt-card: #1a1a1a; --nt-fab: #1f1f1f; --nt-red: #d00; --nt-cursor: #387aff; --nt-shadow: none;
+}
+.nt[data-theme="light"] {
+  --nt-bg: #fcfcfc; --nt-text: #1f1f1f; --nt-title: #252525; --nt-home-title: #010101; --nt-ph: #8b8b8c;
+  --nt-sub: #636363; --nt-divider: #e8e8e8; --nt-toolbar: #fcfcff; --nt-icon: #252525; --nt-undo: #8b8b8c;
+  --nt-handle: #f6f6f6; --nt-card: #fff; --nt-fab: #f9f9f9; --nt-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.nt[hidden], .nt [hidden] { display: none !important; }
+html[data-notes="true"], html[data-notes="true"] body { overflow: hidden; background: var(--nt-bg, #000); }
+.nt > section { position: absolute; inset: 0; max-width: 540px; margin: 0 auto; }
+.nt-btn { appearance: none; border: 0; background: none; padding: 0; color: var(--nt-icon); display: grid; place-items: center; cursor: default; touch-action: manipulation; }
+.nt-ico { display: block; width: 100%; height: 100%; }
+.nt-ico svg { display: block; width: 100%; height: 100%; }
+
+/* Home: "All notes" */
+.nt-home__scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: calc(var(--nu) * 250) 0 calc(var(--nu) * 300); }
+.nt-home__title { text-align: center; font-weight: 700; font-size: calc(var(--nu) * 85); line-height: 1.2; color: var(--nt-home-title); }
+.nt-home__count { text-align: center; font-weight: 500; font-size: calc(var(--nu) * 40); color: var(--nt-sub); margin-top: calc(var(--nu) * 20); }
+.nt-home__icons { display: flex; align-items: center; gap: calc(var(--nu) * 54); margin-top: calc(var(--nu) * 180); padding: 0 calc(var(--nu) * 73) 0 calc(var(--nu) * 71); }
+.nt-home__icons .nt-btn { width: calc(var(--nu) * 60); height: calc(var(--nu) * 60); }
+.nt-spacer { flex: 1; }
+.nt-home__month { font-weight: 700; font-size: calc(var(--nu) * 40); color: var(--nt-title); margin: calc(var(--nu) * 100) 0 calc(var(--nu) * 26) calc(var(--nu) * 66); }
+.nt-grid { display: grid; grid-template-columns: repeat(2, calc(var(--nu) * 497)); column-gap: calc(var(--nu) * 26); row-gap: calc(var(--nu) * 40); padding-left: calc(var(--nu) * 28); }
+.nt-card {
+  appearance: none; border: 0; display: block; width: calc(var(--nu) * 497); height: calc(var(--nu) * 497);
+  padding: calc(var(--nu) * 40); border-radius: calc(var(--nu) * 44); background: var(--nt-card); box-shadow: var(--nt-shadow);
+  color: var(--nt-title); text-align: start; font: inherit; font-size: calc(var(--nu) * 38); line-height: calc(var(--nu) * 56);
+  white-space: pre-wrap; overflow: hidden; overflow-wrap: anywhere; vertical-align: top;
+  display: flex; align-items: flex-start; justify-content: flex-start;
+}
+.nt-home__scroll::-webkit-scrollbar { display: none; }
+.nt-cell__title { margin-top: calc(var(--nu) * 30); text-align: center; font-weight: 700; font-size: calc(var(--nu) * 38); color: var(--nt-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nt-cell__date { text-align: center; font-size: calc(var(--nu) * 28); color: var(--nt-sub); margin-top: calc(var(--nu) * 6); }
+.nt-fab {
+  position: absolute; right: calc(var(--nu) * 82); bottom: calc(var(--nu) * 140 + var(--safe-b, 0px));
+  width: calc(var(--nu) * 156); height: calc(var(--nu) * 156); border-radius: 50%; border: 0; padding: calc(var(--nu) * 47);
+  background: var(--nt-fab); color: var(--nt-red); box-shadow: var(--nt-shadow);
+}
+
+/* Editor */
+.nt-editor { display: flex; flex-direction: column; }
+.nt-bar { flex: none; display: flex; align-items: center; height: calc(var(--nu) * 170); padding-top: env(safe-area-inset-top, 0px); border-bottom: calc(var(--nu) * 1.5) solid var(--nt-divider); box-sizing: content-box; }
+.nt-bar .nt-btn { width: calc(var(--nu) * 54); height: calc(var(--nu) * 54); margin-right: calc(var(--nu) * 61); flex: none; }
+.nt-bar .nt-btn:last-child { margin-right: calc(var(--nu) * 76); }
+.nt-bar__back { margin-left: calc(var(--nu) * 73); margin-right: calc(var(--nu) * 30) !important; width: calc(var(--nu) * 52) !important; height: calc(var(--nu) * 52) !important; }
+.nt-title {
+  flex: 1; min-width: 0; margin-right: calc(var(--nu) * 40); border: 0; outline: 0; background: none; padding: 0;
+  font: inherit; font-weight: 700; font-size: calc(var(--nu) * 57); color: var(--nt-title); caret-color: var(--nt-cursor);
+}
+.nt-title::placeholder { color: var(--nt-ph); opacity: 1; }
+.nt-page { position: relative; flex: 1; min-height: 0; }
+.nt-handle { position: absolute; left: 0; top: calc(var(--nu) * 26); width: calc(var(--nu) * 10); height: calc(var(--nu) * 336); border-radius: calc(var(--nu) * 5); background: var(--nt-handle); }
+.nt-body {
+  position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; outline: 0; background: none;
+  padding: calc(var(--nu) * 88) calc(var(--nu) * 49) calc(var(--nu) * 60);
+  font: inherit; font-size: calc(var(--nu) * 44); line-height: 1.45; color: var(--nt-text); caret-color: var(--nt-cursor);
+  user-select: text;
+}
+.nt-toolbar {
+  flex: none; display: flex; align-items: center; justify-content: space-between; height: calc(var(--nu) * 117);
+  padding: 0 calc(var(--nu) * 30) var(--safe-b, 0px); background: var(--nt-toolbar); color: var(--nt-icon);
+}
+body.kb-open .nt-toolbar { padding-bottom: 0; }
+.nt-tool { width: calc(var(--nu) * 56); height: calc(var(--nu) * 56); display: grid; place-items: center; }
+.nt-tool--text { width: auto; font-size: calc(var(--nu) * 40); white-space: nowrap; }
+.nt-ico--undo { color: var(--nt-undo); }

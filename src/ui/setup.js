@@ -448,11 +448,18 @@ export function createSetup(ctl) {
     capsLine.textContent = `Engine: ${Object.entries(engine.caps).map(([k, v]) => `${k} ${v === true ? 'yes' : v === false ? 'no' : v}`).join(', ')}. Link chunk limit: ${Number.isFinite(mtu) ? `${mtu} bytes` : 'none seen'}.`;
   };
   paintCaps();
+  // Every setting except the relay pairing (per site, and secret), as JSON.
+  const settingsText = () => {
+    const { relayRoom, relaySecret, ...rest } = settings.all();
+    void relayRoom; void relaySecret;
+    return JSON.stringify(Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith('_'))), null, 1);
+  };
   const diagSect = section('diag', 'Diagnostics', () => `${diag.entries().length} events`, [
     h('p.field__hint', 'Connection events, reconnects and every print, with times. Copy it after a show if anything felt off.'),
     logBox,
     h('div.btn-row',
       h('button.btn', { type: 'button', on: { click: async () => toast((await copyText(diag.text())) ? 'Log copied' : 'Couldn’t copy') } }, icon('copy'), h('span', 'Copy log')),
+      h('button.btn', { type: 'button', on: { click: async () => toast((await copyText(settingsText())) ? 'Settings copied' : 'Couldn’t copy') } }, icon('copy'), h('span', 'Copy settings')),
       h('button.btn.btn--quiet', { type: 'button', on: { click: () => diag.clear() } }, 'Clear')),
     engine.mock ? h('div.btn-row', h('button.btn', { type: 'button', on: { click: () => window.__periMock?.drop() } }, icon('pulse'), h('span', 'Simulate link drop'))) : null,
     capsLine,

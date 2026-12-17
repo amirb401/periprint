@@ -52,6 +52,9 @@ export const DEFAULTS = Object.freeze({
   goId: '',                 // the performer's Goo ID
   goSource: 'last',         // last | last-deleted | last-bd | last-deleted-bd | autofill
   goField: 'query',         // which field of that source gets printed (raw value)
+  // Integrations: Notes (solo routine: type words in a fake notes app, "." prints the last one)
+  notesTheme: 'auto',       // auto (follow the phone) | dark | light
+  notesDemo: 'Shopping: Milk, eggs, bread, tomatoes\nTo do: Call the garage\nBirthday ideas: Book, scarf, concert tickets',
   // iPhone (Bluefy) only. Android never reads these: it keeps the proven
   // speedPreset path below. See iphoneTuning().
   iosWithResponse: false,   // unacknowledged writes (acked ones made the printer drop the iPhone link ~3 s in)
