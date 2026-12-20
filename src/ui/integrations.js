@@ -15,8 +15,9 @@ import { GoWatcher, GO_SOURCES, GO_ID_RE, fieldsFor, defaultFieldFor, validField
 
 const goBase = () => (settings.get('relayUrl') || location.origin);
 
-export function createIntegrations(ctl, { onArmedChange } = {}) {
+export function createIntegrations(ctl, { goto, onArmedChange } = {}) {
   const watcher = new GoWatcher({ base: goBase() });
+  let paintQuickGoo = null; // set once the Solo buttons exist
   settings.on('relayUrl', () => { watcher.base = goBase(); });
 
   // ───────── settings ─────────
@@ -67,7 +68,13 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
   const lastOut = h('p.go-last', { hidden: true });
 
   async function arm() {
-    if (!settings.get('goId')) { goSect.open = true; toast('Enter your Goo ID first', 'err'); idIn.focus(); return; }
+    if (!settings.get('goId')) {
+      goto?.('apps');
+      gooBlock.open = true; goSect.open = true;
+      toast('Enter your Goo ID first', 'err');
+      idIn.focus();
+      return;
+    }
     if (settings.get('role') !== 'remote' && !ctl.engine.transport?.connected) toast('Printer not connected: it will print when it reconnects');
     await watcher.arm({ gooId: settings.get('goId'), source: settings.get('goSource'), field: settings.get('goField') });
   }
@@ -88,6 +95,7 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     status.classList.toggle('pstatus--err', state === 'error');
     armBtn.replaceChildren(h('span', watcher.armed ? 'Disarm' : 'Arm'));
     armBtn.classList.toggle('btn--primary', !watcher.armed);
+    paintQuickGoo?.();
     what.textContent = settings.get('goId') ? `When armed, the next new “${label()}” prints by itself, then it disarms.` : 'Set up your Goo ID below first.';
     onArmedChange?.(watcher.armed);
   };
@@ -155,6 +163,31 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     goSect,
   ]);
 
+  // ───────── Solo main menu: one big button per routine ─────────
+  const quickBtn = (title, sub, onClick, extra = null) => h('button.quick__btn', { type: 'button', on: { click: onClick } },
+    extra, h('span.quick__text', h('span.quick__title', title), sub));
+  const pocketSub = h('span.quick__sub');
+  const gooSub = h('span.quick__sub');
+  const gooLamp = h('span.lamp', { 'aria-hidden': 'true' });
+  const quickGoo = quickBtn('Goo', gooSub, () => (watcher.armed ? watcher.disarm() : arm()), gooLamp);
+  paintQuickGoo = () => {
+    const st = watcher.state;
+    quickGoo.dataset.tone = st === 'armed' ? 'ok' : st === 'arming' ? 'hold' : 'off';
+    gooSub.textContent = !settings.get('goId') ? 'Not set up: tap to enter your Goo ID'
+      : watcher.armed ? `${lampText.textContent}${lampSub.textContent} · Tap to disarm`
+        : !lastOut.hidden ? `${lastOut.textContent} · Tap to arm again`
+          : st === 'error' ? `${watcher.detail || 'Error'} · Tap to arm`
+            : `Tap to arm: prints the next new ${label()}`;
+  };
+  const paintPocketSub = () => { pocketSub.textContent = `Black screen, ${dirLabel().toLowerCase()}`; };
+  settings.on(['pocketDir'], paintPocketSub);
+  paintPocketSub();
+  const quick = h('section.quick', { 'aria-label': 'Routines' },
+    quickBtn('Notes', h('span.quick__sub', 'Samsung Notes look-alike'), openNotes),
+    quickBtn('Pocket Writing', pocketSub, openPocket),
+    quickGoo);
+  paintQuickGoo();
+
   const root = h('main.screen.setup#screen-apps', { 'aria-label': 'Routines', hidden: true },
     h('header.screen__head', h('h1.screen__title', 'Routines')),
     h('div.screen__scroll',
@@ -164,7 +197,7 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
       h('h2.group-title', 'Integrations'),
       gooBlock));
 
-  return { el: root, watcher, notes, pocket, refresh: () => { paint(); gooBlock.repaint(); } };
+  return { el: root, quick, watcher, notes, pocket, refresh: () => { paint(); gooBlock.repaint(); } };
 }
 
 // A routine or integration: a card whose title row collapses it. The open/closed

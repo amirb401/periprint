@@ -15,6 +15,9 @@ Enforced by `scripts/version-check.mjs`, which runs:
 - in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
+## v29 · 2026-12-20
+- New: **Main menu** setting (Setup → This phone): **Helper** (the Stage as before: type/draw and Send) or **Solo**. Solo keeps the printer bar and queue, drops the input and Send button, and shows one big button per routine: **Notes** opens Notes, **Pocket Writing** opens the black screen, **Goo** arms right away and shows its status (tap again to disarm; shows what printed). Goo not set up yet: the button takes you to its settings.
+
 ## v28 · 2026-12-20
 - New: **Pocket Writing** routine (Routines → Self-working). A black screen for writing a word blind, phone in a pocket. Hold one finger still 2 s to start, swipe one letter at a time (anywhere on the screen), tap for a space, two-finger tap to remove the last letter, hold 2 s again to stop and print. Hold two fingers 2 s to leave; Back never leaves.
 - Each letter is cropped to its own ink and set beside the previous one, **Left to right** or **Right to left** (Hebrew), chosen under Pocket Writing. Letter size: Even (all the same height) or As written. Printed like text: Look → Size sets the letter height, orientation applies, pen width follows the Draw brush.

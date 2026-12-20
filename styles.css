@@ -177,6 +177,21 @@ p { margin: 0; }
 .batt[data-level="crit"] { color: var(--err); }
 
 .stage__scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px var(--gutter) 16px; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain; }
+/* Main menu: Helper (input + Send) or Solo (one button per routine) */
+.stage__helper, .stage__solo { display: contents; }
+html[data-menu="solo"] .sendbar { display: none; }
+.quick { display: grid; gap: 12px; }
+.quick__btn {
+  appearance: none; display: flex; align-items: center; gap: 16px; width: 100%; min-height: 88px;
+  padding: 16px 18px; text-align: left; color: var(--text); cursor: pointer;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-md);
+}
+.quick__btn:active { border-color: var(--brass); }
+.quick__btn[data-tone="ok"] { border-color: var(--ok); --tone: var(--ok); }
+.quick__btn[data-tone="hold"] { --tone: var(--hold); }
+.quick__text { display: grid; gap: 4px; min-width: 0; }
+.quick__title { font: 600 22px/1.2 var(--serif); }
+.quick__sub { color: var(--text-3); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
 .modes .seg__btn { min-height: 46px; }
 
 .compose { display: flex; flex-direction: column; }

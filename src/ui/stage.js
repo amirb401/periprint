@@ -264,7 +264,18 @@ export function createStage(ctl, { goto }) {
   }
 
   // ───────── layout ─────────
-  const scroll = h('div.stage__scroll', modeBar, inputHost, hwRow, hwGap, scriptNote, slipArea, queue);
+  // Main menu: Helper = the input + slip + Send; Solo = quick buttons into the
+  // routines (mounted by app.js). The status bar and queue show in both.
+  const helperPart = h('div.stage__helper', modeBar, inputHost, hwRow, hwGap, scriptNote, slipArea);
+  const soloPart = h('div.stage__solo', { hidden: true });
+  const scroll = h('div.stage__scroll', helperPart, soloPart, queue);
+  function paintMenu() {
+    const solo = settings.get('mainMenu') === 'solo';
+    helperPart.hidden = solo;
+    soloPart.hidden = !solo;
+    document.documentElement.dataset.menu = solo ? 'solo' : 'helper';
+  }
+  settings.on('mainMenu', paintMenu);
   const root = h('main.screen.stage#screen-stage', { 'aria-label': 'Stage' }, status, scroll);
 
   ctl.addEventListener('change', (e) => {
@@ -280,10 +291,11 @@ export function createStage(ctl, { goto }) {
   settings.on(['role', 'relayRoom', 'batteryMin', 'dim'], () => { paintStatus(); paintQueue(); });
 
   setMode(settings.get('inputMode'));
+  paintMenu();
   paintStatus();
   paintQueue();
   fontReady(settings.get('font')).then(schedulePreview);
   document.fonts?.ready?.then(schedulePreview);
 
-  return { el: root, sendbar, refresh: () => { paintStatus(); paintQueue(); schedulePreview(); } };
+  return { el: root, sendbar, mountSolo: (el) => soloPart.replaceChildren(el), refresh: () => { paintStatus(); paintQueue(); schedulePreview(); } };
 }

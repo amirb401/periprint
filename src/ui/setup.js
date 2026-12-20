@@ -37,6 +37,7 @@ export function createSetup(ctl) {
   const phone = section('phone', 'This phone', () => (isRemote() ? 'Remote' : 'Printer phone'), [
     field('Role', seg('role', [{ value: 'printer', label: 'Printer phone' }, { value: 'remote', label: 'Remote' }], { label: 'Role' })),
     roleNote,
+    field('Main menu', seg('mainMenu', [{ value: 'helper', label: 'Helper' }, { value: 'solo', label: 'Solo' }], { label: 'Main menu' }), 'What the first tab shows. Helper: type or draw a prediction and send it. Solo: the printer bar plus one big button per routine (Notes, Pocket Writing, Goo).'),
     isIOS && !engine.bluetoothSupported ? bluefyHelp() : null,
     toggle('haptics', 'Vibrate on events', hapticsSupported() ? 'Feel it in your pocket: one tick when sent, two taps when printed, two long buzzes when the link drops, three ticks when it’s back.' : 'This device can’t vibrate from the browser.'),
     hapticsSupported() ? field('Try the patterns', hapticTry) : null,

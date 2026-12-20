@@ -75,8 +75,10 @@ async function boot() {
   screens.check = createChecklist(ctl, { goto });
   screens.setup = createSetup(ctl);
   screens.apps = createIntegrations(ctl, {
+    goto,
     onArmedChange: (on) => { document.documentElement.dataset.goArmed = String(on); },
   });
+  stage.mountSolo(screens.apps.quick);
 
   const tabbar = h('nav.tabbar', { 'aria-label': 'Screens' },
     TABS.map((t) => h('button.tab', { type: 'button', dataset: { tab: t.key }, on: { click: () => goto(t.key) } },
