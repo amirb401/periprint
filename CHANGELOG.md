@@ -15,6 +15,9 @@ Enforced by `scripts/version-check.mjs`, which runs:
 - in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
+## v30 · 2026-12-21
+- Pocket Writing goes full screen, hiding Android's status bar and navigation buttons. If full screen is dropped (Back, an edge-swipe), the next touch on the black screen restores it. Chrome may briefly show its "swipe to exit full screen" hint when it starts.
+
 ## v29 · 2026-12-20
 - New: **Main menu** setting (Setup → This phone): **Helper** (the Stage as before: type/draw and Send) or **Solo**. Solo keeps the printer bar and queue, drops the input and Send button, and shows one big button per routine: **Notes** opens Notes, **Pocket Writing** opens the black screen, **Goo** arms right away and shows its status (tap again to disarm; shows what printed). Goo not set up yet: the button takes you to its settings.
 
