@@ -557,7 +557,8 @@ export class Controller extends EventTarget {
       let c;
       if (content?.kind === 'image' && content.png) {
         c = { kind: 'image', canvas: await imageFromDataUrl(content.png, printWidth(this.engine, this.s).W) };
-      } else if (content?.card) c = { kind: 'card', rank: content.card.rank, suit: content.card.suit };
+      } else if (content?.kind === 'strokes') c = strokesContent(content);
+      else if (content?.card) c = { kind: 'card', rank: content.card.rank, suit: content.card.suit };
       else c = { kind: 'text', text: String(content?.text ?? '') };
       const job = await this.enqueueContent(c, { source: 'remote', relayId: id });
       this._relayAcked.set(job.id, { relayId: id, last: 'received' });
@@ -585,6 +586,7 @@ export class Controller extends EventTarget {
     if (!this.relayClient) throw new Error('Not paired with a printer phone yet');
     let payload;
     if (content.kind === 'image') payload = { kind: 'image', png: content.canvas.toDataURL('image/png') };
+    else if (content.kind === 'strokes') payload = strokesContent(content);
     else if (content.kind === 'card') payload = { kind: 'text', text: cardText(content), card: { rank: content.rank, suit: content.suit } };
     else payload = { kind: 'text', text: content.text.trim() };
     const id = await this.relayClient.send(payload);
@@ -678,17 +680,25 @@ function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } ca
 // Job source, kept in job.meta.src so a held job can be re-rendered.
 function srcFromContent(c) {
   if (c.kind === 'image') return { kind: 'image', png: c.canvas.toDataURL('image/png') };
+  if (c.kind === 'strokes') return strokesContent(c);
   if (c.kind === 'card') return { kind: 'card', rank: c.rank, suit: c.suit };
   return { kind: 'text', text: c.text };
+}
+// Pocket Writing content, keeping only known fields (also validates relay input).
+function strokesContent(c) {
+  const letters = (Array.isArray(c.letters) ? c.letters : []).map((l) => (l?.space ? { space: true }
+    : { pts: (Array.isArray(l?.pts) ? l.pts : []).map(Number).filter(Number.isFinite) }));
+  return { kind: 'strokes', dir: c.dir === 'rtl' ? 'rtl' : 'ltr', size: c.size === 'written' ? 'written' : 'even', letters };
 }
 async function contentFromSrc(src, W) {
   if (!src) return null;
   if (src.kind === 'image' && src.png) return { kind: 'image', canvas: await imageFromDataUrl(src.png, W) };
+  if (src.kind === 'strokes') return strokesContent(src);
   if (src.kind === 'card') return { kind: 'card', rank: src.rank, suit: src.suit };
   if (src.kind === 'text') return { kind: 'text', text: src.text };
   return null;
 }
-const LOOK_KEYS = ['style', 'sizePct', 'strokePct', 'scatter', 'tiltDeg', 'font', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'handwriting', 'orientation', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'concentration'];
+const LOOK_KEYS = ['style', 'sizePct', 'strokePct', 'scatter', 'tiltDeg', 'font', 'textWeight', 'faint', 'faintPct', 'jitter', 'jitterPct', 'handwriting', 'orientation', 'dynamicLength', 'pageMm', 'fixedCm', 'padPct', 'feedMm', 'concentration', 'brush'];
 function lookSnapshot(s) { const o = {}; for (const k of LOOK_KEYS) o[k] = s[k]; return o; }
 
 // Proportion test: four circles, each pre-squashed for a candidate rows-per-px.

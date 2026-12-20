@@ -7,12 +7,15 @@
 //   { kind: 'card', rank, suit }          (rendered via render.renderSymbol if
 //                                          present, else as text "Q♥")
 //   { kind: 'image', canvas }             (finger drawing / relay PNG)
+//   { kind: 'strokes', letters, dir, size } (Pocket Writing: one swipe per
+//                                          letter, laid out as a line)
 // Returns null when there's nothing to print, else
 //   { label, preview: canvas (torn-slip view), print: canvas (raster source),
 //     feedDots, centred }
 
 import { fontById, strokeFor, fontReady as fontReadyById } from './fonts.js';
 import { glyphSet, renderHandwriting, missingChars } from './handwriting.js';
+import { normalizeLetters, layoutLine, letterCount, pocketLabel } from '../integrations/pocket.js';
 
 export const SUITS = { S: '♠', H: '♥', D: '♦', C: '♣' };
 export const fontReady = (id) => fontReadyById(id);
@@ -50,6 +53,7 @@ export function contentLabel(content) {
   if (!content) return '';
   if (content.kind === 'text') return content.text.replace(/\s+/g, ' ').trim();
   if (content.kind === 'card') return cardText(content);
+  if (content.kind === 'strokes') return pocketLabel(content);
   return 'Drawing';
 }
 
@@ -58,6 +62,7 @@ export function isEmpty(content) {
   if (content.kind === 'text') return !content.text.trim();
   if (content.kind === 'card') return !content.rank || !content.suit;
   if (content.kind === 'image') return !content.canvas || content.blank;
+  if (content.kind === 'strokes') return !letterCount(content.letters);
   return true;
 }
 
@@ -85,6 +90,13 @@ export function composeSlip(content, s, engine) {
   const label = contentLabel(content);
   if (content.kind === 'image') {
     c = modern ? R.centerInk(content.canvas, { fit: true, fitLenPx: usable }) : content.canvas;
+  } else if (content.kind === 'strokes') {
+    // Sized and turned like text: letter height = the Size setting across the paper.
+    const pen = Math.max(2, (Number(s.brush) || 6) * (W / 384));
+    c = renderStrokes(content, W, R, {
+      orientation: s.orientation, sizePct: Number(s.sizePct) || 30, fitLengthPx: modern ? usable : fixedDots,
+      paddingPct: modern ? 0 : padPct, trim: modern, pen,
+    });
   } else {
     let done = false;
     if (content.kind === 'card' && R.renderSymbol) {
@@ -118,7 +130,7 @@ export function composeSlip(content, s, engine) {
 
   // Faded ink / wobble: only for the clean Print style (Sharpie and
   // handwriting already carry their own variation).
-  const fxOn = content.kind === 'image' || (s.style === 'print' && !usesHandwriting(content, s));
+  const fxOn = content.kind === 'image' || content.kind === 'strokes' || (s.style === 'print' && !usesHandwriting(content, s));
   const sig = `${content.kind}|${label}|${s.font}|${s.style}|${s.orientation}|${s.textWeight}|${s.model}`;
   if (fxOn && s.jitter && s.jitterPct > 0) c = R.applyJitter(c, s.jitterPct, hashStr(`${sig}|j${s.jitterPct}`));
   if (fxOn && s.faint && s.faintPct > 0) c = R.applyFaint(c, s.faintPct, hashStr(`${sig}|f${s.faintPct}`));
@@ -142,6 +154,31 @@ export function composeSlip(content, s, engine) {
   if (s.dynamicLength) c = R.padToLength(c, s.pageMm * DPM);
   else if (content.kind === 'image') c = R.padToLength(c, fixedDots);
   return { label, preview: c, print: c, feedDots: Math.max(feedMin, G), centred: true };
+}
+
+// Pocket Writing letters -> ink block at scale s (px per letter height), placed
+// on the page by render.fitAndPlace exactly like text.
+function renderStrokes(content, W, R, { pen, ...fit }) {
+  const line = layoutLine(normalizeLetters(content.letters, { size: content.size }), content.dir === 'rtl' ? 'rtl' : 'ltr');
+  if (!line.strokes.length) return null;
+  const build = (sc) => {
+    const pad = Math.ceil(pen);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(line.w * sc) + 2 * pad);
+    c.height = Math.max(1, Math.ceil(line.h * sc) + 2 * pad);
+    const x = c.getContext('2d');
+    x.strokeStyle = '#000'; x.fillStyle = '#000';
+    x.lineWidth = pen; x.lineCap = 'round'; x.lineJoin = 'round';
+    for (const p of line.strokes) {
+      x.beginPath();
+      x.moveTo(pad + p[0] * sc, pad + p[1] * sc);
+      if (p.length <= 2) x.lineTo(pad + p[0] * sc + 0.01, pad + p[1] * sc);
+      for (let i = 2; i + 1 < p.length; i += 2) x.lineTo(pad + p[i] * sc, pad + p[i + 1] * sc);
+      x.stroke();
+    }
+    return R.cropInk ? R.cropInk(c) : c;
+  };
+  return R.fitAndPlace(build, { w: line.w, h: line.h }, W, { ...fit, fixedPx: pen });
 }
 
 // Does render.canvasToRaster take { yScale } yet? (Checked once.)

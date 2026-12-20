@@ -8,6 +8,11 @@ export const PATTERNS = {
   lost: [300, 120, 300],               // two long buzzes: link lost
   back: [25, 60, 25, 60, 25],          // three quick ticks: link restored
   failed: [500],                       // one long buzz: needs attention
+  // Pocket Writing
+  penStart: [150, 80, 30],             // long then short: writing started
+  penLetter: [12],                     // tiny tick: letter taken
+  penSpace: [12, 60, 12],              // two tiny ticks: space
+  penUndo: [90],                       // one medium buzz: last letter removed
 };
 
 export function buzz(name) {

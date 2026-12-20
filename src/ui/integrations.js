@@ -1,12 +1,14 @@
 // Routines tab. Self-working routines first, then integrations; each one is a
 // collapsible block.
 // Notes: a fake notes app for performing solo; "." after a word prints it.
+// Pocket Writing: write blind on a black screen, one swipe per letter.
 // Goo (11q.co): arm before the effect; the first NEW value from the configured
 // source is printed as-is, then it disarms.
 import { h, icon, toast } from './dom.js';
 import { settings } from './settings.js';
 import { field, select, section, seg } from './fields.js';
 import { createNotes } from './notes.js';
+import { createPocket } from './pocket.js';
 import { log } from './diagnostics.js';
 import { buzz } from './haptics.js';
 import { GoWatcher, GO_SOURCES, GO_ID_RE, fieldsFor, defaultFieldFor, validField, sourceFor } from '../integrations/go.js';
@@ -123,6 +125,26 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     notesSect,
   ]);
 
+  // ───────── Pocket Writing (self-working routine) ─────────
+  const pocket = createPocket(ctl);
+  const openPocket = () => {
+    if (settings.get('role') !== 'remote' && !ctl.engine.transport?.connected) toast('Printer not connected: it will print when it reconnects');
+    pocket.open();
+  };
+  const dirLabel = () => (settings.get('pocketDir') === 'rtl' ? 'Right to left' : 'Left to right');
+  const pocketBlock = block('pocket', 'Pocket Writing', dirLabel, [
+    h('p.field__hint', 'Write a word blind, with the phone in your pocket. Opens a black screen. Every swipe is one letter, written anywhere on the screen; each letter is cropped and set beside the previous one, so the slip reads as one word in your handwriting.'),
+    field('Direction', seg('pocketDir', [{ value: 'ltr', label: 'Left to right' }, { value: 'rtl', label: 'Right to left' }], { label: 'Writing direction' }), 'Right to left for Hebrew: the first letter you write goes on the right.'),
+    field('Letter size', seg('pocketSize', [{ value: 'even', label: 'Even' }, { value: 'written', label: 'As written' }], { label: 'Letter size' }), 'Even: every letter the same height (best when writing blind). As written: keeps small letters small (e.g. י next to ו). Print size follows Look → Size, pen width follows the Draw brush.'),
+    h('button.btn.btn--primary.btn--block', { type: 'button', on: { click: openPocket } }, h('span', 'Open Pocket Writing')),
+    h('ul.field__hint.pk-help',
+      h('li', h('strong', 'Hold one finger still 2 s'), ' to start (long buzz, then a short one).'),
+      h('li', h('strong', 'Swipe'), ' one letter at a time (tiny tick each).'),
+      h('li', h('strong', 'Tap'), ' for a space between words; ', h('strong', 'two-finger tap'), ' removes the last letter.'),
+      h('li', h('strong', 'Hold one finger still 2 s'), ' again to stop and print.'),
+      h('li', h('strong', 'Hold two fingers 2 s'), ' to come back here. Back never leaves the black screen.')),
+  ]);
+
   // ───────── Goo (integration) ─────────
   const gooBlock = block('goo', 'Goo', () => `${lampText.textContent}${settings.get('goId') ? '' : ', not set up'}`, [
     status,
@@ -138,10 +160,11 @@ export function createIntegrations(ctl, { onArmedChange } = {}) {
     h('div.screen__scroll',
       h('h2.group-title', 'Self-working'),
       notesBlock,
+      pocketBlock,
       h('h2.group-title', 'Integrations'),
       gooBlock));
 
-  return { el: root, watcher, notes, refresh: () => { paint(); gooBlock.repaint(); } };
+  return { el: root, watcher, notes, pocket, refresh: () => { paint(); gooBlock.repaint(); } };
 }
 
 // A routine or integration: a card whose title row collapses it. The open/closed

@@ -15,6 +15,11 @@ Enforced by `scripts/version-check.mjs`, which runs:
 - in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
+## v28 · 2026-12-20
+- New: **Pocket Writing** routine (Routines → Self-working). A black screen for writing a word blind, phone in a pocket. Hold one finger still 2 s to start, swipe one letter at a time (anywhere on the screen), tap for a space, two-finger tap to remove the last letter, hold 2 s again to stop and print. Hold two fingers 2 s to leave; Back never leaves.
+- Each letter is cropped to its own ink and set beside the previous one, **Left to right** or **Right to left** (Hebrew), chosen under Pocket Writing. Letter size: Even (all the same height) or As written. Printed like text: Look → Size sets the letter height, orientation applies, pen width follows the Draw brush.
+- Works from a Remote too: the strokes travel over the relay (new content kind `strokes`) and are laid out on the printer phone. Both phones need v28.
+
 ## v27 · 2026-12-17
 - Handwriting look: letter gaps inside a word are now set by the nearest ink of the two neighbours (min ~0.03 em, max ~0.25 em, varied per letter). Fixes the wide holes beside letters that overhang their advance, e.g. Gveret Levin's ת and ל: in "אלגוריתם" the gaps at ם–ת and ל–א were ~0.55–0.6 em, about 4× the rest. Gaps between words are unchanged.
 - Dev site (periprint-dev) starts from the production settings (font Caveat, size 31, scatter 50, tilt 6.5°, tear gap 8 mm, …), applied once per phone over what dev had saved (`src/core/devSeed.js`). Production is untouched.

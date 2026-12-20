@@ -57,6 +57,9 @@ export const DEFAULTS = Object.freeze({
   // Integrations: Notes (solo routine: type words in a fake notes app, "." prints the last one)
   notesTheme: 'auto',       // auto (follow the phone) | dark | light
   notesDemo: 'Shopping: Milk, eggs, bread, tomatoes\nTo do: Call the garage\nBirthday ideas: Book, scarf, concert tickets',
+  // Pocket Writing (solo routine: write blind on a black screen, one swipe per letter)
+  pocketDir: 'ltr',         // ltr | rtl (Hebrew): which side the first letter goes
+  pocketSize: 'even',       // even (every letter the same height) | written (keep relative sizes)
   // iPhone (Bluefy) only. Android never reads these: it keeps the proven
   // speedPreset path below. See iphoneTuning().
   iosWithResponse: false,   // unacknowledged writes (acked ones made the printer drop the iPhone link ~3 s in)

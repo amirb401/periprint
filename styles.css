@@ -608,6 +608,20 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
   --nt-handle: #f6f6f6; --nt-card: #fff; --nt-fab: #f9f9f9; --nt-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
 }
 .nt[hidden], .nt [hidden] { display: none !important; }
+
+/* ── Pocket Writing: full-screen black pad (src/ui/pocket.js) ── */
+.pk {
+  position: fixed; left: 0; right: 0; top: var(--app-top, 0); height: var(--app-h, 100dvh);
+  z-index: 100; background: #000; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+}
+.pk[hidden] { display: none !important; }
+.pk__trace { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.pk__dot { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #141414; pointer-events: none; }
+.pk__dot[data-state="on"] { background: #3a0a0a; }
+html[data-pocket="true"], html[data-pocket="true"] body { overflow: hidden; background: #000; overscroll-behavior: none; }
+.pk-help { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 html[data-notes="true"], html[data-notes="true"] body { overflow: hidden; background: var(--nt-bg, #000); }
 .nt > section { position: absolute; inset: 0; max-width: 540px; margin: 0 auto; }
 .nt-btn { appearance: none; border: 0; background: none; padding: 0; color: var(--nt-icon); display: grid; place-items: center; cursor: default; touch-action: manipulation; }
