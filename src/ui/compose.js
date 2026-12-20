@@ -156,6 +156,34 @@ export function composeSlip(content, s, engine) {
   return { label, preview: c, print: c, feedDots: Math.max(feedMin, G), centred: true };
 }
 
+// A small picture of what a slip prints, for the queue: cropped to the ink,
+// turned to read normally (sideways slips lie on their side, like the Stage
+// preview), dark ink on paper tone. PNG data URL, or '' when blank.
+export function slipThumb(preview, { sideways = false, maxPx = 360, R } = {}) {
+  try {
+    const ink = R?.cropInk ? R.cropInk(preview) : preview;
+    if (!ink) return '';
+    const iw = sideways ? ink.height : ink.width, ih = sideways ? ink.width : ink.height;
+    const k = Math.min(1, maxPx / Math.max(iw, ih));
+    const pad = 10;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(iw * k) + 2 * pad);
+    c.height = Math.max(1, Math.round(ih * k) + 2 * pad);
+    const x = c.getContext('2d');
+    x.fillStyle = '#ece6d8';
+    x.fillRect(0, 0, c.width, c.height);
+    x.save();
+    x.globalCompositeOperation = 'multiply';
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.translate(pad, pad);
+    if (sideways) { x.translate(iw * k, 0); x.rotate(Math.PI / 2); }
+    x.drawImage(ink, 0, 0, ink.width * k, ink.height * k);
+    x.restore();
+    return c.toDataURL('image/png');
+  } catch { return ''; }
+}
+export const thumbSideways = (content, s) => content.kind !== 'image' && s.orientation !== 'upright';
+
 // Pocket Writing letters -> ink block at scale s (px per letter height), placed
 // on the page by render.fitAndPlace exactly like text.
 function renderStrokes(content, W, R, { pen, ...fit }) {

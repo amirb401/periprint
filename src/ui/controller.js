@@ -6,7 +6,7 @@ import { log } from './diagnostics.js';
 import { describeError } from '../transport/webBluetooth.js';
 import { isBluefy } from './platform.js';
 import { buzz } from './haptics.js';
-import { composeSlip, toJob, imageFromDataUrl, printWidth, modelSpec, contentLabel, cardText } from './compose.js';
+import { composeSlip, toJob, imageFromDataUrl, printWidth, modelSpec, contentLabel, cardText, slipThumb, thumbSideways } from './compose.js';
 import { startSilentAudio, stopSilentAudio, silentAudioActive } from './silentAudio.js';
 
 const REMOTE_KEY = 'periprint.remote.v1';
@@ -362,7 +362,8 @@ export class Controller extends EventTarget {
     const slip = composeSlip(content, s, this.engine);
     if (!slip) throw new Error('Nothing to print');
     const src = { content: srcFromContent(content), settings: lookSnapshot(s) };
-    const job = await this.engine.queue.enqueue(toJob(slip, s, this.engine, { kind: content.kind, src, ...meta }));
+    const thumb = slipThumb(slip.preview, { sideways: thumbSideways(content, s), R: this.engine.render });
+    const job = await this.engine.queue.enqueue(toJob(slip, s, this.engine, { kind: content.kind, src, thumb, ...meta }));
     log('job', `queued "${slip.label.slice(0, 24)}"${this.engine.transport.connected ? '' : ' (printer not connected — holding)'}`);
     return job;
   }
@@ -590,7 +591,10 @@ export class Controller extends EventTarget {
     else if (content.kind === 'card') payload = { kind: 'text', text: cardText(content), card: { rank: content.rank, suit: content.suit } };
     else payload = { kind: 'text', text: content.text.trim() };
     const id = await this.relayClient.send(payload);
-    this._upsertRemote(id, { label: contentLabel(content), status: this.remoteJobs.find((j) => j.id === id)?.status || 'pending', at: Date.now() });
+    // What it will look like (this phone's look settings, A6 width), for practice.
+    let thumb = '';
+    try { const s = { ...this.s, model: 'A6' }; const r = composeSlip(content, s, this.engine); if (r) thumb = slipThumb(r.preview, { sideways: thumbSideways(content, s), R: this.engine.render, maxPx: 240 }); } catch { /* label only */ }
+    this._upsertRemote(id, { label: contentLabel(content), thumb, status: this.remoteJobs.find((j) => j.id === id)?.status || 'pending', at: Date.now() });
     log('relay', `sent "${contentLabel(content).slice(0, 24)}" to the printer phone`);
     return { id };
   }

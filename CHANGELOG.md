@@ -15,6 +15,10 @@ Enforced by `scripts/version-check.mjs`, which runs:
 - in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
+## v31 · 2026-12-21
+- The print queue (and a Remote's Sent list) shows a picture of each slip as it prints: cropped to the ink, sideways slips turned to read normally. Good for practising Pocket Writing, Notes or Goo with no printer connected.
+- Pocket Writing no longer goes full screen (back to v29 behaviour): Chrome's "swipe to exit full screen" hint can't be turned off by a page, so the status bar and navigation buttons stay visible.
+
 ## v30 · 2026-12-21
 - Pocket Writing goes full screen, hiding Android's status bar and navigation buttons. If full screen is dropped (Back, an edge-swipe), the next touch on the black screen restores it. Chrome may briefly show its "swipe to exit full screen" hint when it starts.
 

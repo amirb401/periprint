@@ -5,6 +5,12 @@ import { normProgress } from './controller.js';
 
 const FINAL = new Set(['done', 'failed', 'cancelled']);
 
+// The slip preview made when the job was queued (meta.thumb), if any.
+function setThumb(img, src) {
+  img.hidden = !src;
+  if (src && img.getAttribute('src') !== src) img.src = src;
+}
+
 function describe(job, printerUp) {
   const pct = Math.round(normProgress(job.progress) * 100);
   switch (job.status) {
@@ -36,6 +42,7 @@ export function renderQueue(listEl, jobs, { printerUp, onCancel, onReprint, limi
       row = h('li.job', { dataset: { id: job.id } },
         h('div.job__main',
           h('div.job__label', { dir: 'auto' }),
+          h('img.job__thumb', { alt: '', hidden: true }),
           h('div.job__state', h('span.job__dot', { 'aria-hidden': 'true' }), h('span.job__word'), h('span.job__sub'))),
         h('div.job__actions'),
         h('div.job__bar', { 'aria-hidden': 'true' }, h('span')),
@@ -45,6 +52,7 @@ export function renderQueue(listEl, jobs, { printerUp, onCancel, onReprint, limi
     row.dataset.tone = d.tone;
     row.dataset.status = job.status;
     row.querySelector('.job__label').textContent = job.label || 'Untitled';
+    setThumb(row.querySelector('.job__thumb'), job.meta?.thumb);
     row.querySelector('.job__word').textContent = d.word;
     row.querySelector('.job__sub').textContent = d.sub;
     const bar = row.querySelector('.job__bar span');
@@ -84,6 +92,7 @@ export function renderRemote(listEl, items, { limit = 0 } = {}) {
     listEl.append(h('li.job', { dataset: { id: it.id, tone: d.tone, status: it.status } },
       h('div.job__main',
         h('div.job__label', { dir: 'auto' }, it.label || 'Prediction'),
+        it.thumb ? h('img.job__thumb', { alt: '', src: it.thumb }) : null,
         h('div.job__state', h('span.job__dot', { 'aria-hidden': 'true' }), h('span.job__word', d.word), h('span.job__sub', d.sub || fmtTime(it.at)))),
     ));
   }

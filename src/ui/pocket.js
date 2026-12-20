@@ -14,9 +14,8 @@
 // The screen stays black; the letter being written is traced in a very dark
 // grey so you can rehearse with the phone in view.
 //
-// Full screen hides Android's status bar and navigation buttons. If something
-// drops it (Back, an edge-swipe), the next touch asks for it again (a touch
-// release counts as the user gesture the browser requires).
+// No requestFullscreen(): Chrome then shows a "swipe to exit full screen" hint
+// every time, and a page can't turn that off. The status bar is tinted black.
 import { h } from './dom.js';
 import { settings } from './settings.js';
 import { log } from './diagnostics.js';
@@ -113,7 +112,6 @@ export function createPocket(ctl, { onClose } = {}) {
   });
 
   const release = (e, cancelled) => {
-    if (!cancelled) goFullscreen();
     const s = pointers.get(e.pointerId);
     if (!s) return;
     pointers.delete(e.pointerId);
@@ -181,15 +179,6 @@ export function createPocket(ctl, { onClose } = {}) {
     }
   }
 
-  // ───────── full screen ─────────
-  function goFullscreen() {
-    if (!isOpen || document.fullscreenElement || !root.requestFullscreen) return;
-    try { root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); } catch { /* not allowed here */ }
-  }
-  function leaveFullscreen() {
-    if (document.fullscreenElement === root) { try { document.exitFullscreen().catch(() => {}); } catch { /* ignore */ } }
-  }
-
   // ───────── shell ─────────
   function onPop() { if (isOpen) history.pushState({ periPocket: true }, ''); }
   function setThemeColor(c) {
@@ -207,7 +196,6 @@ export function createPocket(ctl, { onClose } = {}) {
     root.hidden = false;
     document.documentElement.dataset.pocket = 'true';
     setThemeColor('#000000');
-    goFullscreen(); // opened from a tap, so the browser allows it
     fit();
     paintDot();
     history.pushState({ periPocket: true }, '');
@@ -223,7 +211,6 @@ export function createPocket(ctl, { onClose } = {}) {
     letters = [];
     pointers.clear();
     clearHold(); clearTwo();
-    leaveFullscreen();
     root.hidden = true;
     delete document.documentElement.dataset.pocket;
     window.removeEventListener('popstate', onPop);
