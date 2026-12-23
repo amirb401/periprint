@@ -1,7 +1,7 @@
 // Routines tab. Self-working routines first, then integrations; each one is a
 // collapsible block.
 // Notes: a fake notes app for performing solo; "." after a word prints it.
-// Pocket Writing: write blind on a black screen, one swipe per letter.
+// Pocket Writing: write blind on a black screen, one letter at a time.
 // Goo (11q.co): arm before the effect; the first NEW value from the configured
 // source is printed as-is, then it disarms.
 import { h, icon, toast } from './dom.js';
@@ -141,14 +141,14 @@ export function createIntegrations(ctl, { goto, onArmedChange } = {}) {
   };
   const dirLabel = () => (settings.get('pocketDir') === 'rtl' ? 'Right to left' : 'Left to right');
   const pocketBlock = block('pocket', 'Pocket Writing', dirLabel, [
-    h('p.field__hint', 'Write a word blind, with the phone in your pocket. Opens a black screen. Every swipe is one letter, written anywhere on the screen; each letter is cropped and set beside the previous one, so the slip reads as one word in your handwriting.'),
+    h('p.field__hint', 'Write a word blind, with the phone in your pocket. Opens a black screen. Write one letter at a time, anywhere on the screen; each letter is cropped and set beside the previous one, so the slip reads as one word in your handwriting.'),
     field('Direction', seg('pocketDir', [{ value: 'ltr', label: 'Left to right' }, { value: 'rtl', label: 'Right to left' }], { label: 'Writing direction' }), 'Right to left for Hebrew: the first letter you write goes on the right.'),
-    field('Letter size', seg('pocketSize', [{ value: 'even', label: 'Even' }, { value: 'written', label: 'As written' }], { label: 'Letter size' }), 'Even: every letter the same height (best when writing blind). As written: keeps small letters small (e.g. י next to ו). Print size follows Look → Size, pen width follows the Draw brush.'),
+    field('Letter size', seg('pocketSize', [{ value: 'even', label: 'Even' }, { value: 'written', label: 'As written' }], { label: 'Letter size' }), 'Even: tidies the sizes (best when writing blind) but keeps short letters short (י next to ו) and tall ones tall (ל, ק). As written: keeps every letter’s size as you wrote it. Print size follows Look → Size, pen width follows the Draw brush.'),
     h('button.btn.btn--primary.btn--block', { type: 'button', on: { click: openPocket } }, h('span', 'Open Pocket Writing')),
     h('ul.field__hint.pk-help',
       h('li', h('strong', 'Hold one finger still 2 s'), ' to start (long buzz, then a short one).'),
-      h('li', h('strong', 'Swipe'), ' one letter at a time (tiny tick each).'),
-      h('li', h('strong', 'Tap'), ' for a space between words; ', h('strong', 'two-finger tap'), ' removes the last letter.'),
+      h('li', h('strong', 'Write'), ' one letter at a time. For a letter with more than one stroke (ה, ק, t, x, i), start the next stroke within half a second. The tiny tick means the letter is done.'),
+      h('li', h('strong', 'Tap'), ' after the tick for a space between words; ', h('strong', 'two-finger tap'), ' removes the last letter.'),
       h('li', h('strong', 'Hold one finger still 2 s'), ' again to stop and print.'),
       h('li', h('strong', 'Hold two fingers 2 s'), ' to come back here. Back never leaves the black screen.')),
   ]);

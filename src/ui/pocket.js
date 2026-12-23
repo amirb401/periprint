@@ -1,13 +1,16 @@
 // Pocket Writing routine: a full-screen black pad for writing blind (phone in a
-// pocket, under a table). One swipe = one letter; letters are cropped and set
-// side by side (left to right, or right to left for Hebrew) and printed as one
-// line, sized like text.
+// pocket, under a table). Letters are cropped and set side by side (left to
+// right, or right to left for Hebrew) and printed as one line, sized like text.
 //
 // Gestures (all by feel; every one answers with its own vibration):
 //  - hold one finger still 2 s: start writing  /  stop and print
-//  - swipe (while writing): one letter
-//  - quick tap (while writing): word space
-//  - two-finger tap (while writing): remove the last letter or space
+//  - swipe (while writing): a stroke. Another stroke (or a dot) started within
+//    JOIN_MS of lifting joins the same letter (ה, ק, t, x, i); after JOIN_MS
+//    with the finger up, the letter is done and the phone buzzes
+//  - quick tap (while writing): word space, once the letter's buzz has come
+//    (a tap sooner than that is the dot of the letter)
+//  - two-finger tap (while writing): remove the last letter or space (or the
+//    letter still being written)
 //  - hold two fingers 2 s: leave Pocket Writing (unsent letters are dropped)
 //  - the phone's Back button never leaves (an edge-swipe in a pocket would)
 //
@@ -20,7 +23,7 @@ import { h } from './dom.js';
 import { settings } from './settings.js';
 import { log } from './diagnostics.js';
 import { buzz } from './haptics.js';
-import { packStroke, classifyRelease, letterCount, MOVE_PX } from '../integrations/pocket.js';
+import { packStroke, classifyRelease, letterCount, MOVE_PX, JOIN_MS } from '../integrations/pocket.js';
 
 export const HOLD_MS = 2000;
 const TWO_TAP_MS = 350;
@@ -29,6 +32,8 @@ export function createPocket(ctl, { onClose } = {}) {
   let isOpen = false;
   let writing = false;
   let letters = [];
+  let pending = null;           // strokes of the letter still being written
+  let joinTimer = 0;            // runs while the finger is up; when it fires the letter is done
   let savedThemeColor = null;
 
   const canvas = h('canvas.pk__trace', { 'aria-hidden': 'true' });
@@ -73,6 +78,19 @@ export function createPocket(ctl, { onClose } = {}) {
   };
   const clearHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
   const clearTwo = () => { clearTimeout(twoTimer); twoTimer = 0; };
+  const clearJoin = () => { clearTimeout(joinTimer); joinTimer = 0; };
+  const armJoin = () => { clearJoin(); joinTimer = setTimeout(() => commitLetter(), JOIN_MS); };
+
+  // The letter being written is done: keep it, buzz, wipe the trace.
+  function commitLetter({ quiet = false } = {}) {
+    clearJoin();
+    if (!pending) return;
+    letters.push({ strokes: pending });
+    pending = null;
+    clearTrace();
+    if (!quiet) buzz('penLetter');
+  }
+  const dropPending = () => { clearJoin(); pending = null; };
 
   root.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -80,8 +98,9 @@ export function createPocket(ctl, { onClose } = {}) {
     const p = pt(e);
     if (pointers.size === 0) { consumed = false; twoStart = 0; twoMoved = false; }
     pointers.set(e.pointerId, { pts: [p], x0: p.x, y0: p.y, t0: performance.now(), travel: 0, multi: pointers.size > 0 });
+    clearJoin(); // a finger is down: the letter can't be done yet
     if (pointers.size === 1) {
-      if (writing) clearTrace();
+      if (writing && !pending) clearTrace();
       holdTimer = setTimeout(onHold, HOLD_MS);
     } else if (pointers.size === 2) {
       clearHold();
@@ -116,6 +135,11 @@ export function createPocket(ctl, { onClose } = {}) {
     if (!s) return;
     pointers.delete(e.pointerId);
     if (pointers.size === 0) { clearHold(); clearTwo(); }
+    handleRelease(s, cancelled);
+    // Last finger up with a letter still open: start its countdown.
+    if (writing && pending && pointers.size === 0) armJoin();
+  };
+  function handleRelease(s, cancelled) {
     if (cancelled || consumed) return;
     if (s.multi) {
       clearTwo(); // the exit hold needs both fingers down the whole time
@@ -126,13 +150,15 @@ export function createPocket(ctl, { onClose } = {}) {
     clearHold();
     if (!writing) return;
     const kind = classifyRelease({ ms: performance.now() - s.t0, travel: s.travel });
-    if (kind === 'letter') {
-      letters.push({ pts: packStroke(s.pts) });
-      buzz('penLetter');
+    if (kind === 'letter' || (kind === 'tap' && pending)) {
+      // A stroke, or a dot on the letter still open (i, j, !, ?).
+      (pending ||= []).push(packStroke(s.pts));
     } else if (kind === 'tap') {
       if (letters.length && !letters[letters.length - 1].space) { letters.push({ space: true }); buzz('penSpace'); }
+    } else {
+      commitLetter();
     }
-  };
+  }
   root.addEventListener('pointerup', (e) => release(e, false));
   root.addEventListener('pointercancel', (e) => release(e, true));
   root.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -148,6 +174,7 @@ export function createPocket(ctl, { onClose } = {}) {
   function start() {
     writing = true;
     letters = [];
+    dropPending();
     clearTrace();
     paintDot();
     buzz('penStart');
@@ -155,6 +182,7 @@ export function createPocket(ctl, { onClose } = {}) {
   }
 
   function undo() {
+    if (pending) { dropPending(); clearTrace(); buzz('penUndo'); return; }
     if (!letters.length) { buzz('failed'); return; }
     letters.pop();
     clearTrace();
@@ -162,6 +190,7 @@ export function createPocket(ctl, { onClose } = {}) {
   }
 
   async function stopAndPrint() {
+    commitLetter({ quiet: true }); // the stop buzz says it all
     writing = false;
     paintDot();
     clearTrace();
@@ -193,6 +222,7 @@ export function createPocket(ctl, { onClose } = {}) {
     isOpen = true;
     writing = false;
     letters = [];
+    dropPending();
     root.hidden = false;
     document.documentElement.dataset.pocket = 'true';
     setThemeColor('#000000');
@@ -209,6 +239,7 @@ export function createPocket(ctl, { onClose } = {}) {
     isOpen = false;
     writing = false;
     letters = [];
+    dropPending();
     pointers.clear();
     clearHold(); clearTwo();
     root.hidden = true;

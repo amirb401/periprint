@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeLetters, layoutLine, packStroke, letterCount, pocketLabel, classifyRelease, POCKET_GAP, POCKET_SPACE } from '../src/integrations/pocket.js';
+import { normalizeLetters, layoutLine, packStroke, letterCount, pocketLabel, classifyRelease, letterStrokes, POCKET_GAP, POCKET_SPACE, EVEN_SHORT, EVEN_TALL } from '../src/integrations/pocket.js';
 
 // A vertical bar written at (x, y) with height hh, and a box w×h.
 const bar = (x, y, hh) => ({ pts: [x, y, x, y + hh] });
@@ -16,7 +16,7 @@ test('normalizeLetters even: every letter becomes 1 tall, wherever it was writte
   for (const l of n) assert.ok(Math.abs(l.h - 1) < 1e-9);
   assert.ok(Math.abs(n[0].w - 0.5) < 1e-9);
   // points are relative to the letter's own top-left
-  assert.deepEqual(n[1].pts.slice(0, 2), [0, 0]);
+  assert.deepEqual(n[1].strokes[0].slice(0, 2), [0, 0]);
 });
 
 test('normalizeLetters even: a dash is not blown up to letter height', () => {
@@ -63,11 +63,56 @@ test('layoutLine: spaces add a word gap; leading, trailing and doubled spaces ar
   assert.ok(Math.abs(line.w - (1 + POCKET_GAP + POCKET_SPACE + POCKET_GAP + 1)) < 1e-9);
 });
 
-test('layoutLine: shorter letters are centred vertically', () => {
-  const n = normalizeLetters([box(0, 0, 50, 100), box(0, 0, 50, 50), box(0, 0, 50, 100)], { size: 'written' });
+const ysOf = (s) => s.filter((_, i) => i % 2 === 1);
+
+test('layoutLine: a short letter written mid-height is centred vertically', () => {
+  const n = normalizeLetters([box(0, 0, 50, 100), box(0, 25, 50, 50), box(0, 0, 50, 100)], { size: 'written' });
   const line = layoutLine(n, 'ltr');
-  const ys = line.strokes[1].filter((_, i) => i % 2 === 1);
-  assert.ok(Math.abs(Math.min(...ys) - 0.25) < 1e-9);
+  assert.ok(Math.abs(Math.min(...ysOf(line.strokes[1])) - 0.25) < 1e-9);
+});
+
+test('layoutLine: a short letter written at the top hangs from the top (י)', () => {
+  const n = normalizeLetters([box(0, 0, 50, 100), box(0, 0, 20, 40), box(0, 0, 50, 100)], { size: 'written' });
+  const line = layoutLine(n, 'rtl');
+  assert.equal(Math.min(...ysOf(line.strokes[1])), 0);
+  assert.equal(line.h, 1);
+});
+
+test('normalizeLetters even: י stays shorter than ו', () => {
+  // ה, ו, י, ה — all in the same spot, י written short at the top.
+  const n = normalizeLetters([box(0, 0, 60, 100), box(0, 0, 15, 100), box(0, 0, 15, 40), box(0, 0, 60, 100)]);
+  assert.ok(Math.abs(n[1].h - 1) < 1e-9, `ו height ${n[1].h}`);
+  assert.ok(Math.abs(n[2].h - EVEN_SHORT) < 1e-9, `י height ${n[2].h}`);
+  assert.equal(n[2].y, 0); // hangs from the top
+});
+
+test('normalizeLetters even: tall letters keep their reach, up (ל) or down (ק)', () => {
+  const lamed = box(0, -60, 50, 160);  // bottom level with the others, rises above
+  const qof = box(0, 0, 50, 160);      // top level with the others, drops below
+  const n = normalizeLetters([box(0, 0, 50, 100), lamed, box(0, 0, 50, 100), qof, box(0, 0, 50, 100)]);
+  assert.ok(Math.abs(n[1].h - EVEN_TALL) < 1e-9);
+  assert.ok(Math.abs(n[1].y - (1 - EVEN_TALL)) < 1e-9); // bottom on the line
+  assert.equal(n[3].y, 0);                              // top on the line
+  const line = layoutLine(n, 'rtl');
+  assert.ok(Math.abs(line.h - (2 * EVEN_TALL - 1)) < 1e-9);
+});
+
+test('a letter with several strokes is cropped and placed as one', () => {
+  // "t": a vertical bar and a crossbar, one letter.
+  const t = { strokes: [[25, 0, 25, 100], [0, 30, 50, 30]] };
+  const n = normalizeLetters([t, box(0, 0, 50, 100)]);
+  assert.equal(n.length, 2);
+  assert.equal(n[0].strokes.length, 2);
+  assert.ok(Math.abs(n[0].w - 0.5) < 1e-9);
+  const line = layoutLine(n, 'ltr');
+  assert.equal(line.strokes.length, 3);                  // each pen stroke drawn on its own
+  assert.ok(Math.abs(line.w - (0.5 + POCKET_GAP + 0.5)) < 1e-9);
+});
+
+test('letterStrokes reads new and old letter shapes', () => {
+  assert.deepEqual(letterStrokes({ pts: [1, 2, 3, 4] }), [[1, 2, 3, 4]]);
+  assert.deepEqual(letterStrokes({ strokes: [[1, 2], [], [3, 4, 5, 6]] }), [[1, 2], [3, 4, 5, 6]]);
+  assert.deepEqual(letterStrokes({ space: true }), []);
 });
 
 test('letterCount / pocketLabel ignore spaces', () => {

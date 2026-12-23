@@ -7,8 +7,8 @@
 //   { kind: 'card', rank, suit }          (rendered via render.renderSymbol if
 //                                          present, else as text "Q♥")
 //   { kind: 'image', canvas }             (finger drawing / relay PNG)
-//   { kind: 'strokes', letters, dir, size } (Pocket Writing: one swipe per
-//                                          letter, laid out as a line)
+//   { kind: 'strokes', letters, dir, size } (Pocket Writing: hand-written
+//                                          letters, laid out as a line)
 // Returns null when there's nothing to print, else
 //   { label, preview: canvas (torn-slip view), print: canvas (raster source),
 //     feedDots, centred }

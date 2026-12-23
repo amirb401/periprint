@@ -690,8 +690,9 @@ function srcFromContent(c) {
 }
 // Pocket Writing content, keeping only known fields (also validates relay input).
 function strokesContent(c) {
+  const nums = (a) => (Array.isArray(a) ? a : []).map(Number).filter(Number.isFinite);
   const letters = (Array.isArray(c.letters) ? c.letters : []).map((l) => (l?.space ? { space: true }
-    : { pts: (Array.isArray(l?.pts) ? l.pts : []).map(Number).filter(Number.isFinite) }));
+    : Array.isArray(l?.strokes) ? { strokes: l.strokes.map(nums) } : { pts: nums(l?.pts) }));
   return { kind: 'strokes', dir: c.dir === 'rtl' ? 'rtl' : 'ltr', size: c.size === 'written' ? 'written' : 'even', letters };
 }
 async function contentFromSrc(src, W) {

@@ -15,6 +15,10 @@ Enforced by `scripts/version-check.mjs`, which runs:
 - in the git pre-push hook when pushing `main`: the version differs from the one already on `main`.
   Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
+## v32 · 2026-12-23
+- Pocket Writing: letters with more than one stroke (ה, ק, t, x, the dot of i). A stroke started within 0.5 s of lifting the finger joins the same letter; the tick now comes when the letter is done, 0.5 s after the last lift. A tap for a space must come after that tick (a quicker tap is the letter's dot).
+- Pocket Writing "Even" size keeps short letters short (י no longer prints like ו) and tall ones tall (ל rises, ק ן ך drop), placed at the top or bottom of the line the way they were written next to the other letters.
+
 ## v31 · 2026-12-21
 - The print queue (and a Remote's Sent list) shows a picture of each slip as it prints: cropped to the ink, sideways slips turned to read normally. Good for practising Pocket Writing, Notes or Goo with no printer connected.
 - Pocket Writing no longer goes full screen (back to v29 behaviour): Chrome's "swipe to exit full screen" hint can't be turned off by a page, so the status bar and navigation buttons stay visible.

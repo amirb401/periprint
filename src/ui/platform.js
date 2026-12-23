@@ -13,7 +13,7 @@ export const hasBluetooth = !!nav.bluetooth;
 const forceIphone = typeof location !== 'undefined' && /[?&]iphone\b/.test(location.search || '');
 export const isBluefy = (isIOS && hasBluetooth) || forceIphone;
 // Keep in step with VERSION in sw.js; logged at startup so a stale page is obvious.
-export const APP_VERSION = 'v31';
+export const APP_VERSION = 'v32';
 export const BLUEFY_APP_STORE = 'https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055';
 
 export function platformSummary() {
