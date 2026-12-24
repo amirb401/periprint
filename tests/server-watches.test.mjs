@@ -485,10 +485,13 @@ test('a peek whose fetch rejects resolves as unreachable', async () => {
   assert.equal(g.fetches.length, 1);
 });
 
-test('arming on an empty Goo ("No last query") fires on the first search', async () => {
+test('arming on an empty Goo ("No last query") arms without a retry and fires on the first search', async () => {
   const g = setup();
   const u = g.connect('u');
-  assert.equal((await g.arm('u', { gooId: '7', field: 'first-word' })).ok, true);
+  assert.deepEqual(await g.arm('u', { gooId: '7', field: 'first-word' }), { ok: true, watchId: 'id1' });
+  assert.equal(g.fetches.length, 1); // "No last query" is not an error: nothing to retry
+  assert.deepEqual(u, [ARMING, armed('id1')]);
+  assert.deepEqual(g.events, []);
   g.show('7', 'last', lastSearch('cat videos'));
   await g.advance(1000);
   assert.deepEqual(firedIn(u).map((m) => m.value), ['cat']);
@@ -915,4 +918,40 @@ test('a throwing deliver loses only that push: the value is held and polling goe
   g.show('12', 'last', lastSearch('oslo'));
   await g.advance(1000); // still polling for v
   assert.deepEqual(firedIn(v).map((m) => m.value), ['oslo']);
+});
+
+test('a non-fatal Go error readGo doesn’t recognise is retried at the baseline like a network error, then refused', async () => {
+  const cases = [
+    ['unknown error', { error: 'Something new' }, 'Something new'],
+    ['non-object body', 'Service Unavailable', 'Bad response from Go'], // readGo gives no net for this one
+  ];
+  for (const [name, answer, error] of cases) {
+    const g = setup();
+    const u = g.connect('u');
+    g.show('12', 'last', answer); // Goo answers this on every fetch
+    const refused = `${error}. Not armed.`;
+    assert.deepEqual(await g.arm('u'), { ok: false, error: refused, fatal: false }, name);
+    assert.equal(g.fetches.length, 3, name);
+    assert.deepEqual(u, [ARMING, { type: 'state', state: 'error', detail: refused }], name);
+    assert.deepEqual(g.events, [{ type: 'goo_error', userId: 'u', deviceId: 'dev-u', source: 'last', field: 'query', detail: { error } }], name);
+    assert.deepEqual(g.hub.live(), [], name);
+    assert.equal(g.timers.size, 0, name);
+  }
+});
+
+test('a baseline that recovers from an unrecognised error arms on the old search, which never fires; a new one does', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  g.show('12', 'last', lastSearch('old'));
+  g.answerNext({ error: 'Something new' }); // the first try only
+  assert.deepEqual(await g.arm('u'), { ok: true, watchId: 'id1' });
+  assert.equal(g.fetches.length, 2); // the second try read the old search
+  assert.deepEqual(u, [ARMING, armed('id1')]);
+  assert.deepEqual(g.events, []); // recovered within the baseline: nothing to log
+  await g.advance(1000); // the same old search
+  assert.equal(g.fetches.length, 3);
+  assert.deepEqual(firedIn(u), []);
+  g.show('12', 'last', lastSearch('rome'));
+  await g.advance(1000);
+  assert.deepEqual(firedIn(u).map((m) => m.value), ['rome']);
 });

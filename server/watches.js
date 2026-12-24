@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { GO_SOURCES, sourceFor, validField, defaultFieldFor, readGo } from '../src/integrations/goSources.js';
 import { DEFAULTS } from './settings.js';
 
-const BASELINE_TRIES = 3; // baseline fetches while the answer is a network error
+const BASELINE_TRIES = 3; // baseline fetches while the answer is a non-fatal error
 const MAX_BACKOFF_MS = 8000;
 const PEEK_FRESH_MS = 1000; // a poller result younger than this answers a peek
 
@@ -233,17 +233,18 @@ export function createWatchHub({
     arming.set(key, { userId, gen });
     const current = () => arming.get(key)?.gen === gen;
 
-    // Baseline from a fresh fetch, retried on network errors so a flaky moment
-    // doesn't turn an old search into a "new" one.
+    // Baseline from a fresh fetch, retried on any non-fatal error (a network one, or one
+    // readGo doesn't recognise) so a flaky moment doesn't turn an old search into a "new"
+    // one. "No last …" is not an error: it arms on an empty baseline.
     let base;
     for (let i = 0; i < BASELINE_TRIES && current(); i++) {
       base = readGo(src, await fetchJson(src, gooId), fld);
-      if (!base.net) break;
+      if (!base.error || base.fatal) break;
     }
     if (!current()) return { ok: false, error: 'Disarmed', fatal: false }; // superseded: say nothing more
     arming.delete(key);
     if (paused()) return refuse(userId, PAUSED, false); // switched on while the baseline was in flight
-    if (base.fatal || base.net) {
+    if (base.error) {
       log({ userId, deviceId, source: src, field: fld }, 'goo_error', { detail: { error: base.error } });
       return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
     }
