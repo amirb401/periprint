@@ -33,7 +33,7 @@ const MIGRATIONS = [
   CREATE TABLE activation_codes (
     code TEXT PRIMARY KEY,
     user_id INTEGER REFERENCES users(id),
-    channel TEXT NOT NULL DEFAULT 'direct',
+    channel TEXT NOT NULL DEFAULT 'direct' CHECK (channel IN ('direct','appstore','playstore')),
     note TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     used_at INTEGER,

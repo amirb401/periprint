@@ -1,4 +1,6 @@
 // Event log and the per-minute Goo call counters.
+import { tx } from '../db.js';
+
 // `before` is an exclusive id cursor; results are newest first.
 
 export function addEvent(db, { ts, userId = null, deviceId = null, type, source = null, field = null, value = null, detail = null, ip = null }) {
@@ -20,13 +22,16 @@ export function queryEvents(db, { userId, type, from, to, limit = 200, before } 
 
 export function purgeEvents(db, { now, eventDays, valueDays }) {
   const DAY = 86400000;
-  const deleted = Number(db.prepare('DELETE FROM events WHERE ts < ?').run(now - eventDays * DAY).changes);
-  const cleared = Number(db.prepare('UPDATE events SET value = NULL WHERE value IS NOT NULL AND ts < ?')
-    .run(now - valueDays * DAY).changes);
-  return { deleted, cleared };
+  return tx(db, () => {
+    const deleted = Number(db.prepare('DELETE FROM events WHERE ts < ?').run(now - eventDays * DAY).changes);
+    const cleared = Number(db.prepare('UPDATE events SET value = NULL WHERE value IS NOT NULL AND ts < ?')
+      .run(now - valueDays * DAY).changes);
+    return { deleted, cleared };
+  });
 }
 
 export function bumpGooCalls(db, minute, { calls = 0, errors = 0, challenges = 0 } = {}) {
+  minute = Math.floor(minute / 60000) * 60000;
   db.prepare(`INSERT INTO goo_calls (minute, calls, errors, challenges) VALUES (?, ?, ?, ?)
       ON CONFLICT(minute) DO UPDATE SET calls = calls + excluded.calls,
         errors = errors + excluded.errors, challenges = challenges + excluded.challenges`)

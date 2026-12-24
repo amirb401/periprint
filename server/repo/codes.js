@@ -30,10 +30,12 @@ export function getCode(db, code) {
   return db.prepare('SELECT * FROM activation_codes WHERE code = ?').get(normalizeCode(code)) ?? null;
 }
 
+// true when this call spent the code; false when it was already used or revoked (nothing is written).
 export function useCode(db, code, deviceId, now) {
-  db.prepare(`UPDATE activation_codes SET used_at = ?, used_by_device_id = ?,
-      user_id = COALESCE(user_id, (SELECT user_id FROM devices WHERE id = ?)) WHERE code = ?`)
-    .run(now, deviceId, deviceId, normalizeCode(code));
+  return db.prepare(`UPDATE activation_codes SET used_at = ?, used_by_device_id = ?,
+      user_id = COALESCE(user_id, (SELECT user_id FROM devices WHERE id = ?))
+      WHERE code = ? AND used_at IS NULL AND revoked_at IS NULL`)
+    .run(now, deviceId, deviceId, normalizeCode(code)).changes === 1;
 }
 
 export function revokeCode(db, code, now) {

@@ -107,6 +107,47 @@ test('codes: use fills user from device, revoke, list by state', () => {
   assert.equal(getCode(db, pre).user_id, uid);
 });
 
+test('useCode is single use: second use and revoked codes return false, evidence kept', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  const d1 = addDevice(db, { userId: u, publicKey: 'k1', platform: 'p', now: 1 });
+  const [c, r] = createCodes(db, { count: 2, now: 1 });
+  assert.equal(useCode(db, c, d1, 10), true);
+  const d2 = addDevice(db, { userId: u, publicKey: 'k2', platform: 'p', now: 11 });
+  assert.equal(useCode(db, c, d2, 20), false);
+  assert.equal(getCode(db, c).used_at, 10);
+  assert.equal(getCode(db, c).used_by_device_id, d1);
+  revokeCode(db, r, 15);
+  assert.equal(useCode(db, r, d2, 30), false);
+  assert.equal(getCode(db, r).used_at, null);
+});
+
+test('useCode keeps a pre-set user_id', () => {
+  const db = openDb();
+  const owner = createUser(db, { name: 'Owner', email: 'o@x' });
+  const other = createUser(db, { name: 'Other', email: 'p@x' });
+  const dev = addDevice(db, { userId: other, publicKey: 'k', platform: 'p', now: 1 });
+  const [c] = createCodes(db, { userId: owner, now: 1 });
+  assert.equal(useCode(db, c, dev, 5), true);
+  assert.equal(getCode(db, c).user_id, owner);
+});
+
+test('devices: a second live row for one user violates the partial unique index', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  const ins = () => db.prepare('INSERT INTO devices (user_id, public_key, created_at) VALUES (?, ?, ?)').run(u, 'k', 1);
+  ins();
+  assert.throws(ins, /UNIQUE/);
+});
+
+test('updateUser with an empty patch is a no-op', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  const before = getUser(db, u);
+  updateUser(db, u, {});
+  assert.deepEqual(getUser(db, u), before);
+});
+
 test('addDevice revokes the user’s previous device', () => {
   const db = openDb();
   const u = createUser(db, { name: 'A', email: 'a@x' });
@@ -170,6 +211,10 @@ test('bumpGooCalls adds within the same minute', () => {
   assert.deepEqual([rows[0].minute, rows[0].calls, rows[0].errors, rows[0].challenges], [m, 5, 1, 1]);
   assert.equal(rows[1].calls, 1);
   assert.equal(gooCallsSince(db, m + 60000).length, 1);
+  bumpGooCalls(db, m + 120000 + 17, { calls: 1 });
+  bumpGooCalls(db, m + 120000 + 59999, { calls: 2 });
+  const r2 = gooCallsSince(db, m + 120000);
+  assert.equal(r2.length, 1); assert.equal(r2[0].minute, m + 120000); assert.equal(r2[0].calls, 3);
 });
 
 test('settings: raw stored keys, patch merges', () => {
