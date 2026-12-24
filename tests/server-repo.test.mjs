@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../server/db.js';
+import { openDb, tx } from '../server/db.js';
 import {
   createUser, getUser, listUsers, updateUser, setGooId, adminSetGooId, touchUser, findUserByGooId,
 } from '../server/repo/users.js';
@@ -242,4 +242,32 @@ test('admin: single admin, sessions, audit', () => {
   assert.deepEqual(rows.map((r) => r.action), ['a3', 'a2']);
   assert.deepEqual(listAudit(db, { limit: 5, before: rows[1].id }).map((r) => r.action), ['a1']);
   assert.equal(listAudit(db, { limit: 5 })[2].before, '{"x":1}');
+});
+
+test('tx() is re-entrant: nested repo writes commit with the outer transaction', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  const id = tx(db, () => {
+    const d = addDevice(db, { userId: u, publicKey: 'k', platform: 'p', now: 1 });
+    addEvent(db, { ts: 1, userId: u, type: 'activated' });
+    return d;
+  });
+  assert.equal(getDevice(db, id).revoked_at, null);
+  assert.equal(queryEvents(db, {}).length, 1);
+  assert.equal(db.isTransaction, false);
+});
+
+test('tx() rollback undoes nested writes, and a fresh tx() works afterwards', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  assert.throws(() => tx(db, () => {
+    addDevice(db, { userId: u, publicKey: 'k', platform: 'p', now: 1 });
+    addEvent(db, { ts: 1, userId: u, type: 'activated' });
+    throw new Error('boom');
+  }), /boom/);
+  assert.equal(db.isTransaction, false);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM devices').get().n, 0);
+  assert.equal(queryEvents(db, {}).length, 0);
+  const d = tx(db, () => addDevice(db, { userId: u, publicKey: 'k2', platform: 'p', now: 2 }));
+  assert.equal(getDevice(db, d).public_key, 'k2');
 });

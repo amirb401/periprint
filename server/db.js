@@ -105,7 +105,9 @@ export function openDb(file = ':memory:') {
 }
 
 // Run fn inside a transaction (commit on return, roll back on throw).
+// Re-entrant: inside an open transaction fn just runs and the outer one owns commit/rollback.
 export function tx(db, fn) {
+  if (db.isTransaction) return fn();
   db.exec('BEGIN IMMEDIATE');
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
