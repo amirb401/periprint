@@ -55,11 +55,21 @@ test('verifySignature: valid, wrong nonce, garbage, wrong key types', async () =
   const edSpki = b64u(ed.publicKey.export({ type: 'spki', format: 'der' }));
   const edSig = b64u(nodeSign(null, Buffer.from(AUTH_PREFIX + 'n'), ed.privateKey));
   assert.equal(verifySignature(edSpki, 'n', edSig), false);
-  // another EC curve (P-384) is refused too
+  // other EC curves are refused (P-384's 96-byte signature is stopped by the length check, not the curve check)
   const p384 = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
   const p384Spki = b64u(p384.publicKey.export({ type: 'spki', format: 'der' }));
   const p384Sig = b64u(nodeSign('sha256', Buffer.from(AUTH_PREFIX + 'n'), { key: p384.privateKey, dsaEncoding: 'ieee-p1363' }));
   assert.equal(verifySignature(p384Spki, 'n', p384Sig), false);
+  // secp256k1: a valid 64-byte signature, so only the curve check can refuse it
+  const k1 = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
+  const k1Spki = b64u(k1.publicKey.export({ type: 'spki', format: 'der' }));
+  const k1Sig = nodeSign('sha256', Buffer.from(AUTH_PREFIX + 'n'), { key: k1.privateKey, dsaEncoding: 'ieee-p1363' });
+  assert.equal(k1Sig.length, 64);
+  assert.equal(verifySignature(k1Spki, 'n', b64u(k1Sig)), false);
+  // canonical base64url only
+  assert.equal(verifySignature('A'.repeat(20000) + k.publicKey, 'n1', await k.signNonce('n1')), false);
+  assert.equal(verifySignature(k.publicKey, 'n1', `${await k.signNonce('n1')}==`), false);
+  assert.equal(verifySignature(k.publicKey, 'n1', `!${await k.signNonce('n1')}`), false);
 });
 
 test('activate ok: user + device exist, code used, activated event', async () => {
@@ -148,6 +158,7 @@ test('activate: revoked user -> goo_user_revoked, nothing written, code unused',
   assert.equal(counts(db).devices, 0);
   assert.equal(getCode(db, code).used_at, null);
   assert.equal(queryEvents(db, { userId: uid, type: 'activated' }).length, 0);
+  assert.equal(getUser(db, uid).name, 'R'); assert.equal(getUser(db, uid).email, 'r@x');
 });
 
 test('activate: a write failing mid-way (useCode lost a race) rolls everything back', async () => {
@@ -156,7 +167,8 @@ test('activate: a write failing mid-way (useCode lost a race) rolls everything b
   // simulate the race: a trigger spends the code when the device row is inserted
   db.exec(`CREATE TRIGGER race AFTER INSERT ON devices BEGIN
     UPDATE activation_codes SET used_at = 1 WHERE used_at IS NULL; END`);
-  await assert.rejects(() => act(db, k, code));
+  await assert.rejects(() => act(db, k, code), /could not be spent/);
+  assert.equal(getCode(db, code).used_at, null);
   assert.deepEqual(counts(db), { users: 0, devices: 0 });
   assert.equal(queryEvents(db, { type: 'activated' }).length, 0);
 });
@@ -213,6 +225,7 @@ test('authenticate: revoked device logs auth_fail with user and device', async (
   const r = authenticate(db, { deviceId: d1, nonce, sig: await k.signNonce(nonce), now: 3, ip: 'i' });
   assert.deepEqual(r, { ok: false, reason: 'device_revoked' });
   const ev = queryEvents(db, { type: 'auth_fail' });
+  assert.equal(ev.length, 1); assert.equal(JSON.parse(ev[0].detail).reason, 'device_revoked');
   assert.equal(ev[0].user_id, uid); assert.equal(ev[0].device_id, d1);
 });
 
@@ -264,4 +277,44 @@ test('activate: refusal order — code problems win over a malformed name', asyn
   assert.equal(first.ok, true);
   assert.deepEqual(await act(db, await makeKey(), used, { name: 5 }), { ok: false, reason: 'code_used' });
   assert.equal(queryEvents(db, { userId: first.userId, type: 'code_reuse' }).length, 1);
+});
+
+test('authenticate: revoked device with junk signature -> bad_signature (no probing)', async () => {
+  const db = openDb(); const k = await makeKey();
+  const uid = createUser(db, { name: 'A', email: 'a@x', now: 1 });
+  const d1 = addDevice(db, { userId: uid, publicKey: k.publicKey, platform: 'p', now: 1 });
+  addDevice(db, { userId: uid, publicKey: k.publicKey, platform: 'p', now: 2 });
+  const r = authenticate(db, { deviceId: d1, nonce: newNonce(), sig: 'junk', now: 3, ip: 'i' });
+  assert.deepEqual(r, { ok: false, reason: 'bad_signature' });
+  const ev = queryEvents(db, { type: 'auth_fail' });
+  assert.equal(ev.length, 1); assert.equal(JSON.parse(ev[0].detail).reason, 'bad_signature');
+});
+
+test('activate: junk-prefixed key -> bad_signature, nothing stored', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  const r = await act(db, k, code, { publicKey: 'A'.repeat(20000) + k.publicKey });
+  assert.deepEqual(r, { ok: false, reason: 'bad_signature' });
+  assert.deepEqual(counts(db), { users: 0, devices: 0 });
+});
+
+test('activate: non-string platform is stored as null', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  const r = await act(db, k, code, { platform: { a: 1 } });
+  assert.equal(r.ok, true);
+  assert.equal(getDevice(db, r.deviceId).platform, null);
+});
+
+test('authenticate: device whose user row is missing -> unknown_device, no throw', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  const { userId, deviceId } = await act(db, k, code);
+  db.exec('PRAGMA foreign_keys=OFF');
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  const nonce = newNonce();
+  const r = authenticate(db, { deviceId, nonce, sig: await k.signNonce(nonce), now: 9, ip: 'i' });
+  assert.deepEqual(r, { ok: false, reason: 'unknown_device' });
+  const ev = queryEvents(db, { type: 'auth_fail' });
+  assert.equal(ev.length, 1); assert.equal(ev[0].device_id, deviceId);
 });

@@ -18,8 +18,11 @@ export function verifySignature(publicKeySpkiB64u, nonce, sigB64u) {
   try {
     if (typeof publicKeySpkiB64u !== 'string' || typeof nonce !== 'string' || typeof sigB64u !== 'string') return false;
     const sig = Buffer.from(sigB64u, 'base64url');
+    const der = Buffer.from(publicKeySpkiB64u, 'base64url');
+    // canonical input only: decoding silently skips junk characters
+    if (sig.toString('base64url') !== sigB64u || der.toString('base64url') !== publicKeySpkiB64u) return false;
     if (sig.length !== 64) return false;
-    const key = createPublicKey({ key: Buffer.from(publicKeySpkiB64u, 'base64url'), format: 'der', type: 'spki' });
+    const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
     if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') return false;
     return verify('sha256', Buffer.from(AUTH_PREFIX + nonce, 'utf8'),
       { key, dsaEncoding: 'ieee-p1363' }, sig) === true;
@@ -85,8 +88,9 @@ export function authenticate(db, { deviceId, nonce, sig, now, ip }) {
   }
   const device = getDevice(db, deviceId);
   if (!device) { log('unknown_device', null, deviceId); return fail('unknown_device'); }
-  if (device.revoked_at != null) { log('device_revoked', device.user_id, device.id); return fail('device_revoked'); }
+  // signature first, so junk can't probe which devices are revoked
   if (!verifySignature(device.public_key, nonce, sig)) { log('bad_signature', device.user_id, device.id); return fail('bad_signature'); }
+  if (device.revoked_at != null) { log('device_revoked', device.user_id, device.id); return fail('device_revoked'); }
   const user = getUser(db, device.user_id);
   if (!user) { log('unknown_device', null, device.id); return fail('unknown_device'); }
   if (user.status !== 'active') {
