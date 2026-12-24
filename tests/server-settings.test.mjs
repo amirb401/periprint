@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { writeSettings } from '../server/repo/settings.js';
 import { openDb } from '../server/db.js';
 import { DEFAULTS, USER_OVERRIDABLE, getSettings, updateSettings, effectiveLimits } from '../server/settings.js';
 import { createLimiter } from '../server/limits.js';
@@ -92,7 +93,39 @@ test('timer-derived settings are capped', () => {
     assert.equal(r.ok, false);
     assert.match(r.error, new RegExp(k));
   }
-  assert.equal(updateSettings(db, { pollMs: 2147483647, graceSeconds: 2147483, maxArmMinutes: 35791, firedHoldMinutes: 35791 }).ok, true);
+  assert.equal(updateSettings(db, { maxWatches: 2 ** 60 }).ok, false);
+  const atCap = { pollMs: 2147483647, graceSeconds: 2147483, maxArmMinutes: 35791, firedHoldMinutes: 35791 };
+  assert.equal(updateSettings(db, atCap).ok, true);
+  assert.deepEqual(getSettings(db), { ...DEFAULTS, ...atCap });
   assert.equal(effectiveLimits(DEFAULTS, { maxArmMinutes: 35792 }).maxArmMinutes, DEFAULTS.maxArmMinutes);
   assert.equal(effectiveLimits(DEFAULTS, { maxArmMinutes: 35791 }).maxArmMinutes, 35791);
+});
+
+test('limiter: a refusal never adds a key; live keys survive a sweep', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  assert.equal(l.hit('z', 0, 1000), false);
+  assert.equal(l.size(), 0);
+  assert.equal(l.hit('busy', 2, 100_000), true);
+  t = 61_000;
+  assert.equal(l.hit('busy', 2, 100_000), true); // sweep runs here, 'busy' stays live
+  assert.equal(l.size(), 1);
+  assert.equal(l.hit('busy', 2, 100_000), false); // both earlier hits still count
+});
+
+test('updateSettings refuses non-object patches and writes nothing', () => {
+  const db = openDb();
+  for (const bad of [null, [], [{ pollMs: 2000 }], 5]) {
+    assert.equal(updateSettings(db, bad).ok, false);
+  }
+  assert.deepEqual(getSettings(db), DEFAULTS);
+});
+
+test('getSettings ignores unknown and invalid stored rows', () => {
+  const db = openDb();
+  writeSettings(db, { bogus: 1, pollMs: 5, maxWatches: 3 });
+  const s = getSettings(db);
+  assert.equal('bogus' in s, false);
+  assert.equal(s.pollMs, DEFAULTS.pollMs);
+  assert.equal(s.maxWatches, 3);
 });

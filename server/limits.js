@@ -18,15 +18,14 @@ export function createLimiter(now = Date.now) {
     hit(key, max, windowMs) {
       const t = now();
       if (t - lastSweep >= SWEEP_EVERY_MS) sweep(t);
-      const e = keys.get(key) || { hits: [], windowMs };
-      e.windowMs = windowMs;
-      e.hits = e.hits.filter((h) => h > t - windowMs);
-      if (e.hits.length >= max) {
-        if (!keys.has(key)) keys.set(key, e);
+      const prev = keys.get(key);
+      const live = prev ? prev.hits.filter((h) => h > t - windowMs) : [];
+      if (live.length >= max) {
+        if (prev) { prev.hits = live; prev.windowMs = windowMs; }
         return false;
       }
-      e.hits.push(t);
-      keys.set(key, e);
+      live.push(t);
+      keys.set(key, { hits: live, windowMs });
       return true;
     },
     size() { return keys.size; },
