@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { DEFAULTS, USER_OVERRIDABLE, getSettings, updateSettings, effectiveLimits } from '../server/settings.js';
+import { createLimiter } from '../server/limits.js';
+
+test('getSettings returns defaults, then stored overrides', () => {
+  const db = openDb();
+  assert.deepEqual(getSettings(db), DEFAULTS);
+  assert.equal(updateSettings(db, { pollMs: 1500 }).ok, true);
+  assert.equal(getSettings(db).pollMs, 1500);
+  assert.equal(getSettings(db).maxWatches, DEFAULTS.maxWatches);
+});
+
+test('updateSettings validates and is all-or-nothing', () => {
+  const db = openDb();
+  const r = updateSettings(db, { pollMs: 999 });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /pollMs/);
+  assert.equal(updateSettings(db, { pollMs: 500 }).ok, false);
+  assert.equal(updateSettings(db, { foo: 1 }).ok, false);
+  assert.match(updateSettings(db, { foo: 1 }).error, /foo/);
+  assert.equal(updateSettings(db, { maxWatches: 0 }).ok, false);
+  assert.equal(updateSettings(db, { maxWatches: 1.5 }).ok, false);
+  assert.equal(updateSettings(db, { maxWatches: '2' }).ok, false);
+  assert.equal(updateSettings(db, { killSwitch: 1 }).ok, false);
+  assert.equal(updateSettings(db, { storeValues: 'yes' }).ok, false);
+  const mixed = updateSettings(db, { maxWatches: 3, pollMs: 10 });
+  assert.equal(mixed.ok, false);
+  assert.equal(getSettings(db).maxWatches, DEFAULTS.maxWatches);
+  const ok = updateSettings(db, { killSwitch: true, storeValues: false, maxWatches: 3 });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.settings.killSwitch, true);
+  assert.equal(ok.settings.maxWatches, 3);
+});
+
+test('effectiveLimits applies only valid overridable keys', () => {
+  const e = effectiveLimits(DEFAULTS, { armsPerHour: 5, pollMs: 10 });
+  assert.equal(e.armsPerHour, 5);
+  assert.equal('pollMs' in e, false);
+  assert.deepEqual(Object.keys(e).sort(), [...USER_OVERRIDABLE].sort());
+  assert.deepEqual(effectiveLimits(DEFAULTS, null).maxWatches, DEFAULTS.maxWatches);
+  assert.equal(effectiveLimits(DEFAULTS, undefined).armsPerHour, DEFAULTS.armsPerHour);
+  const bad = effectiveLimits(DEFAULTS, { maxWatches: 0, armsPerHour: 2.5, peeksPerMinute: '9' });
+  assert.equal(bad.maxWatches, DEFAULTS.maxWatches);
+  assert.equal(bad.armsPerHour, DEFAULTS.armsPerHour);
+  assert.equal(bad.peeksPerMinute, DEFAULTS.peeksPerMinute);
+});
+
+test('limiter slides its window and refused hits are not recorded', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  assert.ok(l.hit('k', 3, 1000) && l.hit('k', 3, 1000) && l.hit('k', 3, 1000));
+  assert.equal(l.hit('k', 3, 1000), false);
+  t = 999;
+  assert.equal(l.hit('k', 3, 1000), false);
+  t = 1000;
+  assert.equal(l.hit('k', 3, 1000), true);
+  assert.equal(l.hit('other', 1, 1000), true);
+});
