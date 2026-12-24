@@ -426,6 +426,34 @@ test('arm retries the baseline up to 3 times on net errors, then refuses', async
   assert.deepEqual(g.events, [{ type: 'goo_error', userId: 'v', deviceId: 'dev-v', source: 'last', field: 'query', detail: { error: 'Go connection unreachable' } }]);
 });
 
+test('an arm whose fetch rejects on every try resolves as unreachable and leaves no trace', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  const refused = 'Go connection unreachable. Not armed.';
+  g.answerNext(new Error('boom'), new Error('boom'), new Error('boom'));
+  assert.deepEqual(await g.arm('u'), { ok: false, error: refused, fatal: false });
+  assert.equal(g.fetches.length, 3);
+  assert.deepEqual(u, [ARMING, { type: 'state', state: 'error', detail: refused }]);
+  assert.deepEqual(g.events, [{ type: 'goo_error', userId: 'u', deviceId: 'dev-u', source: 'last', field: 'query', detail: { error: 'Go connection unreachable' } }]);
+  assert.deepEqual(g.hub.live(), []);
+  assert.equal(g.timers.size, 0);
+
+  // The next arm on the same source arms and fires normally.
+  g.show('12', 'last', lastSearch('old'));
+  const { watchId } = await g.arm('u');
+  assert.deepEqual(u.slice(2), [ARMING, armed(watchId)]);
+  g.show('12', 'last', lastSearch('rome'));
+  await g.advance(1000);
+  assert.deepEqual(firedIn(u).map((m) => m.value), ['rome']);
+});
+
+test('a peek whose fetch rejects resolves as unreachable', async () => {
+  const g = setup();
+  g.answerNext(new Error('boom'));
+  assert.deepEqual(await g.hub.peek({ gooId: '12', source: 'last', field: 'query' }), { value: '', error: 'Go connection unreachable' });
+  assert.equal(g.fetches.length, 1);
+});
+
 test('arming on an empty Goo ("No last query") fires on the first search', async () => {
   const g = setup();
   const u = g.connect('u');

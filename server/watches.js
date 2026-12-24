@@ -45,6 +45,16 @@ export function createWatchHub({
   const userWatches = (userId) => [...watchById.values()].filter((w) => w.userId === userId);
   const log = (w, type, extra) => logEvent({ type, userId: w.userId, deviceId: w.deviceId, source: w.source, field: w.field, ...extra });
 
+  // fetchSource shouldn't reject; if it ever does, that's an unreachable Goo, so no poller
+  // dies silently and arm()/peek() never reject because of a fetch.
+  async function fetchJson(source, gooId) {
+    try {
+      return await goo.fetchSource(source, gooId);
+    } catch {
+      return { error: 'go_unreachable' };
+    }
+  }
+
   // --- pollers ---
 
   // The next poll starts after the current one finished. On errors it backs off like
@@ -58,12 +68,7 @@ export function createWatchHub({
   async function tick(p) {
     p.timer = null;
     const seq = ++p.seq;
-    let json;
-    try {
-      json = await goo.fetchSource(p.source, p.gooId);
-    } catch {
-      json = { error: 'go_unreachable' }; // fetchSource shouldn't reject; never let a poller die silently
-    }
+    const json = await fetchJson(p.source, p.gooId);
     if (p.stopped) return; // its last subscriber left while the fetch was in flight
     p.last = { json, at: now() };
     const head = readGo(p.source, json); // error and fatal don't depend on the field
@@ -201,7 +206,7 @@ export function createWatchHub({
     // doesn't turn an old search into a "new" one.
     let base;
     for (let i = 0; i < BASELINE_TRIES && current(); i++) {
-      base = readGo(src, await goo.fetchSource(src, gooId), fld);
+      base = readGo(src, await fetchJson(src, gooId), fld);
       if (!base.net) break;
     }
     if (!current()) return { ok: false, error: 'Disarmed', fatal: false }; // superseded: say nothing more
@@ -226,7 +231,7 @@ export function createWatchHub({
   async function peek({ gooId, source, field }) {
     const src = coerceSource(source);
     const p = pollers.get(`${gooId}|${src}`);
-    const json = p?.last && now() - p.last.at < PEEK_FRESH_MS ? p.last.json : await goo.fetchSource(src, gooId);
+    const json = p?.last && now() - p.last.at < PEEK_FRESH_MS ? p.last.json : await fetchJson(src, gooId);
     const { value, error } = readGo(src, json, coerceField(src, field));
     return { value, error };
   }
