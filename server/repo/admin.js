@@ -4,8 +4,8 @@ export const getAdmin = (db) => db.prepare('SELECT * FROM admin WHERE id = 1').g
 
 // true when created, false when an admin already exists.
 export function createAdmin(db, { username, passwordHash, totpSecret, now }) {
-  return db.prepare(`INSERT OR IGNORE INTO admin (id, username, password_hash, totp_secret, created_at)
-      VALUES (1, ?, ?, ?, ?)`).run(username, passwordHash, totpSecret, now).changes === 1;
+  return db.prepare(`INSERT INTO admin (id, username, password_hash, totp_secret, created_at)
+      VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`).run(username, passwordHash, totpSecret, now).changes === 1;
 }
 
 export function createAdminSession(db, { tokenHash, expiresAt, ip, now }) {

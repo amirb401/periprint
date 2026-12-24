@@ -47,17 +47,24 @@ export function updateUser(db, id, patch) {
 const takenBy = (db, id, gooId) =>
   db.prepare('SELECT id FROM users WHERE goo_id = ? AND id != ?').get(gooId, id)?.id ?? null;
 
+function requireUser(db, id) {
+  const u = db.prepare('SELECT goo_id FROM users WHERE id = ?').get(id);
+  if (!u) throw new Error('unknown user');
+  return u;
+}
+
 export function setGooId(db, id, gooId, now = Date.now()) {
+  const u = requireUser(db, id);
   const g = String(gooId ?? '').trim();
   if (!GO_ID_RE.test(g)) return 'invalid';
-  const u = db.prepare('SELECT goo_id FROM users WHERE id = ?').get(id);
-  if (u?.goo_id) return 'locked';
+  if (u.goo_id) return 'locked';
   if (takenBy(db, id, g) != null) return 'taken';
   db.prepare('UPDATE users SET goo_id = ?, goo_id_locked_at = ? WHERE id = ?').run(g, now, id);
   return 'ok';
 }
 
 export function adminSetGooId(db, id, gooId, now = Date.now()) {
+  requireUser(db, id);
   if (gooId == null) {
     db.prepare('UPDATE users SET goo_id = NULL, goo_id_locked_at = NULL WHERE id = ?').run(id);
     return 'ok';

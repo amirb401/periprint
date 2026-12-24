@@ -3,7 +3,7 @@ import { tx } from '../db.js';
 
 export function addDevice(db, { userId, publicKey, platform, now }) {
   return tx(db, () => {
-    db.prepare('UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, userId);
+    revokeDevices(db, userId, now);
     return Number(db.prepare('INSERT INTO devices (user_id, public_key, platform, created_at) VALUES (?, ?, ?, ?)')
       .run(userId, publicKey, platform ?? null, now).lastInsertRowid);
   });

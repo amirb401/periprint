@@ -98,16 +98,26 @@ export function openDb(file = ':memory:') {
       db.exec(MIGRATIONS[v]);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    } catch (e) { if (db.isTransaction) db.exec('ROLLBACK'); throw e; }
     v++;
   }
   return db;
 }
 
 // Run fn inside a transaction (commit on return, roll back on throw).
-// Re-entrant: inside an open transaction fn just runs and the outer one owns commit/rollback.
+// Re-entrant: inside an open transaction it becomes a savepoint, so a nested
+// failure undoes only its own writes and the outer one still owns commit/rollback.
 export function tx(db, fn) {
-  if (db.isTransaction) return fn();
+  if (db.isTransaction) {
+    db.exec('SAVEPOINT tx');
+    try { const r = fn(); db.exec('RELEASE tx'); return r; } catch (e) {
+      if (db.isTransaction) { db.exec('ROLLBACK TO tx'); db.exec('RELEASE tx'); }
+      throw e;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
-  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw e;
+  }
 }

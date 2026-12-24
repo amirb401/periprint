@@ -38,8 +38,10 @@ export function useCode(db, code, deviceId, now) {
     .run(now, deviceId, deviceId, normalizeCode(code)).changes === 1;
 }
 
+// true when revoked now; false when already revoked or already used (nothing is written).
 export function revokeCode(db, code, now) {
-  db.prepare('UPDATE activation_codes SET revoked_at = ? WHERE code = ?').run(now, normalizeCode(code));
+  return db.prepare('UPDATE activation_codes SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL AND used_at IS NULL')
+    .run(now, normalizeCode(code)).changes === 1;
 }
 
 const STATE_SQL = {
@@ -49,7 +51,7 @@ const STATE_SQL = {
 };
 
 export function listCodes(db, { state, limit = 50, offset = 0 } = {}) {
-  const w = STATE_SQL[state] ? `WHERE ${STATE_SQL[state]}` : '';
+  const w = Object.hasOwn(STATE_SQL, state) ? `WHERE ${STATE_SQL[state]}` : ''; // unknown state = no filter
   const total = db.prepare(`SELECT COUNT(*) AS n FROM activation_codes ${w}`).get().n;
   const rows = db.prepare(`SELECT * FROM activation_codes ${w} ORDER BY created_at DESC, code LIMIT ? OFFSET ?`)
     .all(limit, offset);

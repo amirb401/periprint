@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { openDb, tx } from '../server/db.js';
 import {
@@ -270,4 +273,91 @@ test('tx() rollback undoes nested writes, and a fresh tx() works afterwards', ()
   assert.equal(queryEvents(db, {}).length, 0);
   const d = tx(db, () => addDevice(db, { userId: u, publicKey: 'k2', platform: 'p', now: 2 }));
   assert.equal(getDevice(db, d).public_key, 'k2');
+});
+
+test('createAdmin: constraint errors surface, second admin returns false', () => {
+  const db = openDb();
+  assert.throws(() => createAdmin(db, { username: 'a', passwordHash: null, totpSecret: 't', now: 1 }), /NOT NULL/);
+  assert.equal(getAdmin(db), null);
+  assert.equal(createAdmin(db, { username: 'a', passwordHash: 'h', totpSecret: 't', now: 1 }), true);
+  assert.equal(createAdmin(db, { username: 'b', passwordHash: 'h', totpSecret: 't', now: 2 }), false);
+});
+
+test('tx(): a caught failing nested tx leaves no partial writes; outer writes commit', () => {
+  const db = openDb();
+  tx(db, () => {
+    writeSettings(db, { outer: 1 });
+    try {
+      tx(db, () => { writeSettings(db, { inner: 1 }); throw new Error('inner'); });
+      assert.fail('should throw');
+    } catch (e) { assert.equal(e.message, 'inner'); }
+    writeSettings(db, { after: 1 });
+  });
+  assert.deepEqual(readSettings(db), { outer: 1, after: 1 });
+  assert.equal(db.isTransaction, false);
+});
+
+test('revokeCode: guarded against double revoke and used codes; state counts add up', () => {
+  const db = openDb();
+  const u = createUser(db, { name: 'A', email: 'a@x' });
+  const dev = addDevice(db, { userId: u, publicKey: 'k', platform: 'p', now: 1 });
+  const [a, b, c] = createCodes(db, { count: 3, now: 1 });
+  assert.equal(revokeCode(db, a, 10), true);
+  assert.equal(revokeCode(db, a, 20), false);
+  assert.equal(getCode(db, a).revoked_at, 10);
+  assert.equal(useCode(db, b, dev, 5), true);
+  assert.equal(revokeCode(db, b, 30), false);
+  assert.equal(getCode(db, b).revoked_at, null);
+  const n = (state) => listCodes(db, { state }).total;
+  assert.equal(n('unused') + n('used') + n('revoked'), n(undefined));
+  assert.equal(n(undefined), 3);
+  assert.equal(c.length, 14);
+});
+
+test('listCodes: an unknown state (even an inherited key) means no filter', () => {
+  const db = openDb();
+  createCodes(db, { count: 2, now: 1 });
+  assert.equal(listCodes(db, { state: 'constructor' }).total, 2);
+  assert.equal(listCodes(db, { state: 'bogus' }).rows.length, 2);
+});
+
+test('setGooId / adminSetGooId throw for an unknown user', () => {
+  const db = openDb();
+  assert.throws(() => setGooId(db, 999, 'abc'), /unknown user/);
+  assert.throws(() => adminSetGooId(db, 999, 'abc'), /unknown user/);
+  assert.throws(() => adminSetGooId(db, 999, null), /unknown user/);
+});
+
+test('openDb on a file: WAL, reopen keeps data and does not re-migrate', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pp-db-'));
+  try {
+    const file = join(dir, 't.sqlite');
+    let db = openDb(file);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    createUser(db, { name: 'A', email: 'a@x' });
+    const v = db.prepare('PRAGMA user_version').get().user_version;
+    assert.equal(v, 1);
+    db.close();
+    db = openDb(file);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(listUsers(db, {}).total, 1);
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('listUsers: LIKE wildcards in q are literal', () => {
+  const db = openDb();
+  createUser(db, { name: 'Alice', email: 'a@x' });
+  createUser(db, { name: '100% Bob', email: 'b@x' });
+  assert.deepEqual(listUsers(db, { q: '%' }).rows.map((r) => r.name), ['100% Bob']);
+  assert.equal(listUsers(db, { q: '_' }).total, 0);
+});
+
+test('locked refusal leaves goo_id and goo_id_locked_at unchanged', () => {
+  const db = openDb();
+  const a = createUser(db, { name: 'A', email: 'a@x' });
+  setGooId(db, a, 'first', 500);
+  assert.equal(setGooId(db, a, 'second', 900), 'locked');
+  const u = getUser(db, a);
+  assert.equal(u.goo_id, 'first'); assert.equal(u.goo_id_locked_at, 500);
 });
