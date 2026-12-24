@@ -215,3 +215,53 @@ test('authenticate: revoked device logs auth_fail with user and device', async (
   const ev = queryEvents(db, { type: 'auth_fail' });
   assert.equal(ev[0].user_id, uid); assert.equal(ev[0].device_id, d1);
 });
+
+test('activate: non-string publicKey or sig -> bad_signature, no throw', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  for (const extra of [{ publicKey: 5 }, { publicKey: {} }, { sig: 5 }, { sig: null }]) {
+    assert.deepEqual(await act(db, k, code, extra), { ok: false, reason: 'bad_signature' });
+  }
+  assert.equal(getCode(db, code).used_at, null);
+});
+
+test('authenticate: non-string nonce -> bad_signature and auth_fail logged', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  const { userId, deviceId } = await act(db, k, code);
+  const r = authenticate(db, { deviceId, nonce: 123, sig: await k.signNonce('x'), now: 9, ip: 'i' });
+  assert.deepEqual(r, { ok: false, reason: 'bad_signature' });
+  const ev = queryEvents(db, { userId, type: 'auth_fail' });
+  assert.equal(ev.length, 1); assert.equal(JSON.parse(ev[0].detail).reason, 'bad_signature');
+});
+
+test('activate: suspended user may activate; authenticate then reports suspended', async () => {
+  const db = openDb(); const k = await makeKey();
+  const uid = createUser(db, { name: 'S', email: 's@x', now: 1 });
+  updateUser(db, uid, { status: 'suspended', statusReason: 'hold' });
+  const [code] = createCodes(db, { userId: uid, now: 1 });
+  const r = await act(db, k, code, { name: undefined, email: undefined });
+  assert.equal(r.ok, true);
+  const nonce = newNonce();
+  const a = authenticate(db, { deviceId: r.deviceId, nonce, sig: await k.signNonce(nonce), now: 5, ip: 'i' });
+  assert.deepEqual(a, { ok: false, reason: 'suspended', detail: 'hold' });
+});
+
+test('activate: code typed lowercase with spaces works', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [code] = createCodes(db, { now: 1 });
+  const typed = code.toLowerCase().replaceAll('-', ' ');
+  assert.equal((await act(db, k, typed)).ok, true);
+});
+
+test('activate: refusal order — code problems win over a malformed name', async () => {
+  const db = openDb(); const k = await makeKey();
+  const [rev, used] = createCodes(db, { count: 2, now: 1 });
+  revokeCode(db, rev, 2);
+  assert.deepEqual(await act(db, k, rev, { name: 5 }), { ok: false, reason: 'code_revoked' });
+  assert.deepEqual(await act(db, k, 'ZZZZ-ZZZZ-ZZZZ', { name: 5 }), { ok: false, reason: 'bad_code' });
+  const first = await act(db, k, used);
+  assert.equal(first.ok, true);
+  assert.deepEqual(await act(db, await makeKey(), used, { name: 5 }), { ok: false, reason: 'code_used' });
+  assert.equal(queryEvents(db, { userId: first.userId, type: 'code_reuse' }).length, 1);
+});

@@ -37,26 +37,27 @@ const clean = (v) => (typeof v === 'string' ? v.trim() : null);
 export function activate(db, { code, publicKey, name, email, platform, nonce, sig, ip, now }) {
   if (!verifySignature(publicKey, nonce, sig)) return fail('bad_signature');
   if (typeof code !== 'string') return fail('bad_input');
-  if (given(name) && typeof name !== 'string') return fail('bad_input');
-  if (given(email) && typeof email !== 'string') return fail('bad_input');
 
-  const row = getCode(db, code);
-  if (!row) return fail('bad_code');
-  if (row.revoked_at != null) return fail('code_revoked');
-  if (row.used_at != null) {
-    addEvent(db, { ts: now, userId: row.user_id, type: 'code_reuse', ip }); // committed even though refused
-    return fail('code_used');
-  }
-
-  const n = clean(name) ?? '';
-  const e = clean(email) ?? '';
-  if (n.length > MAX_NAME || e.length > MAX_EMAIL) return fail('bad_input');
-  const user = row.user_id == null ? null : getUser(db, row.user_id);
-  if (!user && (!n || !e)) return fail('bad_input');
-  if (user?.status === 'revoked') return fail('goo_user_revoked');
-
-  const plat = typeof platform === 'string' ? platform.slice(0, MAX_PLATFORM) : null;
+  // Reads and refusals run inside the transaction so status can't change before the write.
+  // A refusal returns normally (commits only what was logged); once writes start, failures throw.
   return tx(db, () => {
+    const row = getCode(db, code);
+    if (!row) return fail('bad_code');
+    if (row.revoked_at != null) return fail('code_revoked');
+    if (row.used_at != null) {
+      addEvent(db, { ts: now, userId: row.user_id, type: 'code_reuse', ip }); // committed though refused
+      return fail('code_used');
+    }
+
+    if ((given(name) && typeof name !== 'string') || (given(email) && typeof email !== 'string')) return fail('bad_input');
+    const n = clean(name) ?? '';
+    const e = clean(email) ?? '';
+    if (n.length > MAX_NAME || e.length > MAX_EMAIL) return fail('bad_input');
+    const user = row.user_id == null ? null : getUser(db, row.user_id);
+    if (!user && (!n || !e)) return fail('bad_input');
+    if (user?.status === 'revoked') return fail('goo_user_revoked');
+
+    const plat = typeof platform === 'string' ? platform.slice(0, MAX_PLATFORM) : null;
     let userId;
     if (user) {
       userId = user.id;
@@ -87,6 +88,7 @@ export function authenticate(db, { deviceId, nonce, sig, now, ip }) {
   if (device.revoked_at != null) { log('device_revoked', device.user_id, device.id); return fail('device_revoked'); }
   if (!verifySignature(device.public_key, nonce, sig)) { log('bad_signature', device.user_id, device.id); return fail('bad_signature'); }
   const user = getUser(db, device.user_id);
+  if (!user) { log('unknown_device', null, device.id); return fail('unknown_device'); }
   if (user.status !== 'active') {
     log(user.status, user.id, device.id);
     return { ok: false, reason: user.status, detail: user.status_reason };
