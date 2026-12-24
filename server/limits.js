@@ -1,19 +1,34 @@
 // In-memory sliding-window rate limiter, keyed by string.
 
+const SWEEP_EVERY_MS = 60_000;
+
 export function createLimiter(now = Date.now) {
-  const hits = new Map(); // key -> ascending array of hit timestamps
+  const keys = new Map(); // key -> { hits: ascending timestamps, windowMs }
+  let lastSweep = now();
+
+  function sweep(t) {
+    lastSweep = t;
+    for (const [k, e] of keys) {
+      e.hits = e.hits.filter((h) => h > t - e.windowMs);
+      if (!e.hits.length) keys.delete(k);
+    }
+  }
 
   return {
     hit(key, max, windowMs) {
       const t = now();
-      const recent = (hits.get(key) || []).filter((h) => h > t - windowMs);
-      if (recent.length >= max) {
-        if (recent.length) hits.set(key, recent); else hits.delete(key);
+      if (t - lastSweep >= SWEEP_EVERY_MS) sweep(t);
+      const e = keys.get(key) || { hits: [], windowMs };
+      e.windowMs = windowMs;
+      e.hits = e.hits.filter((h) => h > t - windowMs);
+      if (e.hits.length >= max) {
+        if (!keys.has(key)) keys.set(key, e);
         return false;
       }
-      recent.push(t);
-      hits.set(key, recent);
+      e.hits.push(t);
+      keys.set(key, e);
       return true;
     },
+    size() { return keys.size; },
   };
 }

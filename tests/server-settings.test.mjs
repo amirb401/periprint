@@ -39,7 +39,7 @@ test('effectiveLimits applies only valid overridable keys', () => {
   assert.equal(e.armsPerHour, 5);
   assert.equal('pollMs' in e, false);
   assert.deepEqual(Object.keys(e).sort(), [...USER_OVERRIDABLE].sort());
-  assert.deepEqual(effectiveLimits(DEFAULTS, null).maxWatches, DEFAULTS.maxWatches);
+  assert.equal(effectiveLimits(DEFAULTS, null).maxWatches, DEFAULTS.maxWatches);
   assert.equal(effectiveLimits(DEFAULTS, undefined).armsPerHour, DEFAULTS.armsPerHour);
   const bad = effectiveLimits(DEFAULTS, { maxWatches: 0, armsPerHour: 2.5, peeksPerMinute: '9' });
   assert.equal(bad.maxWatches, DEFAULTS.maxWatches);
@@ -57,4 +57,42 @@ test('limiter slides its window and refused hits are not recorded', () => {
   t = 1000;
   assert.equal(l.hit('k', 3, 1000), true);
   assert.equal(l.hit('other', 1, 1000), true);
+});
+
+test('limiter does not record refused hits', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  assert.equal(l.hit('k', 3, 1000), true);
+  t = 600;
+  assert.equal(l.hit('k', 3, 1000), true);
+  assert.equal(l.hit('k', 3, 1000), true);
+  t = 900;
+  assert.equal(l.hit('k', 3, 1000), false);
+  t = 1000;
+  assert.equal(l.hit('k', 3, 1000), true);
+});
+
+test('limiter sweeps quiet keys', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  l.hit('quiet', 1, 1000);
+  assert.equal(l.size(), 1);
+  t = 30_000;
+  l.hit('other', 1, 1000);
+  assert.equal(l.size(), 2); // under 60 s since start: no sweep yet
+  t = 61_000;
+  l.hit('third', 1, 1000);
+  assert.equal(l.size(), 1); // quiet and other swept, third live
+});
+
+test('timer-derived settings are capped', () => {
+  const db = openDb();
+  for (const [k, v] of [['pollMs', 2 ** 31], ['graceSeconds', 2147484], ['maxArmMinutes', 35792], ['firedHoldMinutes', 35792]]) {
+    const r = updateSettings(db, { [k]: v });
+    assert.equal(r.ok, false);
+    assert.match(r.error, new RegExp(k));
+  }
+  assert.equal(updateSettings(db, { pollMs: 2147483647, graceSeconds: 2147483, maxArmMinutes: 35791, firedHoldMinutes: 35791 }).ok, true);
+  assert.equal(effectiveLimits(DEFAULTS, { maxArmMinutes: 35792 }).maxArmMinutes, DEFAULTS.maxArmMinutes);
+  assert.equal(effectiveLimits(DEFAULTS, { maxArmMinutes: 35791 }).maxArmMinutes, 35791);
 });
