@@ -1,6 +1,9 @@
 // Users: accounts, status, per-user limits, and the once-only Goo ID.
 import { GO_ID_RE } from '../../src/integrations/goSources.js';
 
+// Goo IDs are stored lowercase (owner decision 2026-12-24): case-insensitive, unique ignoring case.
+const normGooId = (s) => String(s ?? '').trim().toLowerCase();
+
 const parse = (r) => (r ? { ...r, limits: r.limits ? JSON.parse(r.limits) : null } : null);
 
 export function createUser(db, { name, email, channel = 'direct', now = Date.now() }) {
@@ -13,7 +16,7 @@ export function getUser(db, id) {
 }
 
 export function findUserByGooId(db, gooId) {
-  return parse(db.prepare('SELECT * FROM users WHERE goo_id = ?').get(String(gooId ?? '').trim()) ?? null);
+  return parse(db.prepare('SELECT * FROM users WHERE goo_id = ?').get(normGooId(gooId)) ?? null);
 }
 
 export function listUsers(db, { q, status, limit = 50, offset = 0 } = {}) {
@@ -55,7 +58,7 @@ function requireUser(db, id) {
 
 export function setGooId(db, id, gooId, now = Date.now()) {
   const u = requireUser(db, id);
-  const g = String(gooId ?? '').trim();
+  const g = normGooId(gooId);
   if (!GO_ID_RE.test(g)) return 'invalid';
   if (u.goo_id) return 'locked';
   if (takenBy(db, id, g) != null) return 'taken';
@@ -69,7 +72,7 @@ export function adminSetGooId(db, id, gooId, now = Date.now()) {
     db.prepare('UPDATE users SET goo_id = NULL, goo_id_locked_at = NULL WHERE id = ?').run(id);
     return 'ok';
   }
-  const g = String(gooId).trim();
+  const g = normGooId(gooId);
   if (!GO_ID_RE.test(g)) return 'invalid';
   if (takenBy(db, id, g) != null) return 'taken';
   db.prepare('UPDATE users SET goo_id = ?, goo_id_locked_at = ? WHERE id = ?').run(g, now, id);

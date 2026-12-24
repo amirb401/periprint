@@ -361,3 +361,15 @@ test('locked refusal leaves goo_id and goo_id_locked_at unchanged', () => {
   const u = getUser(db, a);
   assert.equal(u.goo_id, 'first'); assert.equal(u.goo_id_locked_at, 500);
 });
+
+test('Goo IDs are stored and matched lowercase', () => {
+  const db = openDb(); const a = createUser(db, { name: 'A', email: 'a@x' }); const b = createUser(db, { name: 'B', email: 'b@x' });
+  assert.equal(setGooId(db, a, '  AbC '), 'ok');
+  assert.equal(getUser(db, a).goo_id, 'abc');
+  assert.equal(setGooId(db, b, 'ABC'), 'taken');
+  assert.equal(getUser(db, b).goo_id, null);
+  assert.equal(findUserByGooId(db, ' ABC ').id, a);
+  assert.equal(adminSetGooId(db, a, 'XyZ'), 'ok');
+  assert.equal(getUser(db, a).goo_id, 'xyz');
+  assert.equal(adminSetGooId(db, b, 'XYZ'), 'taken');
+});
