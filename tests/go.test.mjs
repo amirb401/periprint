@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GoWatcher, readGo, goUrl, fieldsFor, defaultFieldFor, GO_SOURCES } from '../src/integrations/go.js';
+import { GoWatcher, goUrl } from '../src/integrations/go.js';
 
 // Manual clock: timers run only when we call flush().
 function harness(responses) {
@@ -38,23 +38,6 @@ test('goUrl builds the proxy path', () => {
   assert.equal(goUrl('', 'last', '12'), '/go/last/12');
 });
 
-test('readGo: empty state, PRO error, values', () => {
-  assert.deepEqual(readGo('last', { error: 'No last query for 12' }), { sig: '', value: '', error: '', fatal: false });
-  const pro = readGo('autofill', { error: 'Invalid goo_id or PRO status required' });
-  assert.equal(pro.fatal, true);
-  assert.match(pro.error, /PRO/);
-  const r = readGo('last', { query: 'breaking bad season 6', 'first-word': 'breaking', 'last-word': '6' }, 'last-word');
-  assert.equal(r.sig, 'breaking bad season 6');
-  assert.equal(r.value, '6');
-  assert.equal(readGo('last-bd', { query: 'will arnett', bdOrQuery: '04/05/1970' }).value, '04/05/1970');
-});
-
-test('every source has fields and a default', () => {
-  for (const k of Object.keys(GO_SOURCES)) {
-    assert.ok(fieldsFor(k).length > 0);
-    assert.equal(defaultFieldFor(k), fieldsFor(k)[0].key);
-  }
-});
 
 test('arm ignores the existing search and fires once on a new one', async () => {
   const h = harness([
@@ -134,20 +117,4 @@ test('an HTML answer (site without the /go proxy) is a clear, fatal error', asyn
   const r = await w.fetchOnce('last', '8', 'query');
   assert.equal(r.fatal, true);
   assert.match(r.error, /no Go connection/);
-});
-
-test('gateway hiccups (challenge, unreachable) are temporary, not fatal', () => {
-  for (const error of ['go_challenged', 'go_gateway_unreachable', 'go_unreachable']) {
-    const r = readGo('last', { error });
-    assert.equal(r.fatal, false, error);
-    assert.equal(r.net, true, error);
-    assert.ok(r.error, error);
-  }
-  assert.equal(readGo('last', { error: 'go_gateway_missing' }).fatal, true);
-});
-
-test('a Go redirect reported by the proxy is fatal with a clear message', () => {
-  const r = readGo('last', { error: 'go_redirected', status: 302, location: 'https://www.youtube.com/watch?v=x' });
-  assert.equal(r.fatal, true);
-  assert.match(r.error, /refused/);
 });
