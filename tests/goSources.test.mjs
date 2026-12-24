@@ -30,6 +30,13 @@ test('gateway hiccups (challenge, unreachable) are temporary, not fatal', () => 
   assert.equal(readGo('last', { error: 'go_gateway_missing' }).fatal, true);
 });
 
+test('go_bad_json is a temporary network-class error', () => {
+  const r = readGo('last', { error: 'go_bad_json', status: 500 });
+  assert.equal(r.error, 'Bad response from Go');
+  assert.equal(r.fatal, false);
+  assert.equal(r.net, true);
+});
+
 test('a Go redirect reported by the proxy is fatal with a clear message', () => {
   const r = readGo('last', { error: 'go_redirected', status: 302, location: 'https://www.youtube.com/watch?v=x' });
   assert.equal(r.fatal, true);
