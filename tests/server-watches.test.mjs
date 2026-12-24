@@ -955,3 +955,60 @@ test('a baseline that recovers from an unrecognised error arms on the old search
   await g.advance(1000);
   assert.deepEqual(firedIn(u).map((m) => m.value), ['rome']);
 });
+
+// How each way of disarming everything tells the phone, and the why its disarm events carry.
+const DISARM_ALL = [
+  ['user', (hub) => hub.disarm('u', 'user'), 'user', { type: 'state', state: 'idle', detail: '' }],
+  ['kill switch', (hub) => hub.setKillSwitch(true), 'kill_switch', { type: 'state', state: 'error', detail: PAUSED }],
+];
+
+test('a disarm or the kill switch with a watch and an arm in flight pushes only the watch’s state', async () => {
+  for (const [name, disarmAll, why, told] of DISARM_ALL) {
+    const g = setup();
+    const u = g.connect('u');
+    g.show('12', 'last', lastSearch('old'));
+    const { watchId } = await g.arm('u'); // a watch on last
+    const baseline = g.hold();
+    const arming = g.arm('u', { source: 'last-deleted', field: 'last-deleted' }); // an arm in flight on last-deleted
+    disarmAll(g.hub);
+    baseline.resolve({ 'last-deleted': 'secret' });
+    assert.deepEqual(await arming, DISARMED, name);
+    assert.deepEqual(u, [ARMING, armed(watchId), ARMING, { ...told, watchId }], name); // one push, the watch's
+    assert.deepEqual(g.events.map((e) => [e.type, e.source, e.detail.why]), [['disarm', 'last', why]], name); // none for the arm
+    assert.deepEqual(g.hub.live(), [], name);
+  }
+});
+
+test('a disarm or the kill switch with two arms in flight and no watch pushes once', async () => {
+  for (const [name, disarmAll, , told] of DISARM_ALL) {
+    const g = setup();
+    const u = g.connect('u');
+    const first = g.hold();
+    const second = g.hold();
+    const arms = [g.arm('u'), g.arm('u', { source: 'last-deleted', field: 'last-deleted' })];
+    disarmAll(g.hub);
+    first.resolve(lastSearch('old'));
+    second.resolve({ 'last-deleted': 'secret' });
+    assert.deepEqual(await Promise.all(arms), [DISARMED, DISARMED], name);
+    assert.deepEqual(u, [ARMING, ARMING, told], name); // one push for both arms, without a watchId
+    assert.deepEqual(g.events, [], name);
+    assert.deepEqual(g.hub.live(), [], name);
+  }
+});
+
+test('disarming one user leaves another user’s arm in flight alone', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  const w = g.connect('w');
+  const mine = g.hold();
+  const theirs = g.hold();
+  const uArm = g.arm('u');
+  const wArm = g.arm('w');
+  g.hub.disarm('u', 'user');
+  mine.resolve(lastSearch('old'));
+  theirs.resolve(lastSearch('old'));
+  assert.deepEqual(await uArm, DISARMED);
+  assert.deepEqual(await wArm, { ok: true, watchId: 'id1' });
+  assert.deepEqual(u, [ARMING, { type: 'state', state: 'idle', detail: '' }]);
+  assert.deepEqual(w, [ARMING, armed('id1')]); // told nothing about u's disarm
+});

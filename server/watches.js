@@ -195,24 +195,26 @@ export function createWatchHub({
     return watchId === undefined ? msg : { ...msg, watchId };
   }
 
-  // Cancels the in-flight arms of one user (of everyone when userId is undefined) and tells
-  // each phone why. The arm() resolves 'Disarmed'; no watch existed, so no disarm event.
-  function cancelArms(why, userId) {
-    for (const [key, a] of arming) {
-      if (userId !== undefined && a.userId !== userId) continue;
-      arming.delete(key);
-      push(a.userId, disarmState(why));
-    }
-  }
-
+  // Ends the user's watches (only the one with watchId, when given), each with a push and a
+  // disarm event. Without a watchId it also cancels the user's in-flight arms: each arm()
+  // resolves 'Disarmed' with no disarm event (no watch existed), and the phone gets a single
+  // push for them, only when no watch push has told it already.
   function disarm(userId, why, watchId) {
-    if (watchId == null) cancelArms(why, userId);
-    for (const w of userWatches(userId)) {
-      if (watchId != null && w.watchId !== watchId) continue;
+    let cancelled = false;
+    if (watchId == null) {
+      for (const [key, a] of arming) {
+        if (a.userId !== userId) continue;
+        arming.delete(key);
+        cancelled = true;
+      }
+    }
+    const ended = userWatches(userId).filter((w) => watchId == null || w.watchId === watchId);
+    for (const w of ended) {
       removeWatch(w);
       push(userId, disarmState(why, w.watchId));
       log(w, 'disarm', { detail: { why } });
     }
+    if (cancelled && !ended.length) push(userId, disarmState(why));
   }
 
   function refuse(userId, error, fatal) {
@@ -271,8 +273,9 @@ export function createWatchHub({
   function setKillSwitch(on) {
     killed = Boolean(on);
     if (!killed) return;
-    cancelArms('kill_switch');
-    for (const userId of new Set([...watchById.values()].map((w) => w.userId))) disarm(userId, 'kill_switch');
+    // Everyone with a watch or an arm in flight, each phone told once (see disarm).
+    const users = new Set([...watchById.values(), ...arming.values()].map((x) => x.userId));
+    for (const userId of users) disarm(userId, 'kill_switch');
   }
 
   // Shutdown (and tests): every timer cleared and all state dropped, silently.
