@@ -67,7 +67,8 @@ test('verifySignature: valid, wrong nonce, garbage, wrong key types', async () =
   assert.equal(k1Sig.length, 64);
   assert.equal(verifySignature(k1Spki, 'n', b64u(k1Sig)), false);
   // canonical base64url only
-  assert.equal(verifySignature('A'.repeat(20000) + k.publicKey, 'n1', await k.signNonce('n1')), false);
+  assert.equal(verifySignature('!' + k.publicKey, 'n1', await k.signNonce('n1')), false);
+  assert.equal(verifySignature(k.publicKey + '!', 'n1', await k.signNonce('n1')), false);
   assert.equal(verifySignature(k.publicKey, 'n1', `${await k.signNonce('n1')}==`), false);
   assert.equal(verifySignature(k.publicKey, 'n1', `!${await k.signNonce('n1')}`), false);
 });
@@ -293,7 +294,7 @@ test('authenticate: revoked device with junk signature -> bad_signature (no prob
 test('activate: junk-prefixed key -> bad_signature, nothing stored', async () => {
   const db = openDb(); const k = await makeKey();
   const [code] = createCodes(db, { now: 1 });
-  const r = await act(db, k, code, { publicKey: 'A'.repeat(20000) + k.publicKey });
+  const r = await act(db, k, code, { publicKey: '!' + k.publicKey });
   assert.deepEqual(r, { ok: false, reason: 'bad_signature' });
   assert.deepEqual(counts(db), { users: 0, devices: 0 });
 });
