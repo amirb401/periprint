@@ -42,7 +42,9 @@ test('GO_PATHS matches the documented Go endpoints', () => {
   assert.equal(GO_PATHS.autofill('12'), '/pro-api/12/autofill');
   assert.equal(GO_PATHS['last-bd']('12'), '/pro-api/12/last-bd');
   assert.equal(GO_PATHS['last-deleted-bd']('12'), '/pro-api/12/last-deleted-bd');
+  assert.equal('live-text' in GO_PATHS, false);
 });
+
 test('every GO_SOURCES key has a path', () => {
   for (const k of Object.keys(GO_SOURCES)) assert.equal(typeof GO_PATHS[k], 'function', k);
 });

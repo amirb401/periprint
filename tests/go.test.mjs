@@ -38,7 +38,6 @@ test('goUrl builds the proxy path', () => {
   assert.equal(goUrl('', 'last', '12'), '/go/last/12');
 });
 
-
 test('arm ignores the existing search and fires once on a new one', async () => {
   const h = harness([
     { query: 'old search', 'first-word': 'old', 'last-word': 'search' }, // baseline
