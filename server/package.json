@@ -1,0 +1,1 @@
+{ "name": "periprint-server", "private": true, "type": "module", "engines": { "node": ">=22.5" }, "dependencies": { "ws": "^8.18.0" } }

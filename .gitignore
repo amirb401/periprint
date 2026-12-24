@@ -19,3 +19,7 @@ Phomemo.jpg
 # Python bytecode (tests/hw rig)
 __pycache__/
 *.pyc
+
+# Backend
+server/node_modules
+server/data
