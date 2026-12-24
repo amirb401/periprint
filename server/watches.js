@@ -1,0 +1,276 @@
+// Watch hub: one shared Goo poller per (gooId, source), each with its subscribers (watches).
+// The hub pushes every watch state to the user's phone, holds fired values until the phone
+// acks them, keeps watches through a short disconnect (grace) and ends them at their max armed
+// time. Baseline, settle rules and texts are the PWA GoWatcher's.
+// Pure module: the Goo fetcher, settings, event log, clock, timers and ids are injected.
+import { randomUUID } from 'node:crypto';
+import { GO_SOURCES, sourceFor, validField, defaultFieldFor, readGo } from '../src/integrations/goSources.js';
+
+const BASELINE_TRIES = 3; // baseline fetches while the answer is a network error
+const MAX_BACKOFF_MS = 8000;
+const PEEK_FRESH_MS = 1000; // a poller result younger than this answers a peek
+
+const ARMING = 'Reading what’s there now…';
+const WAITING = 'Waiting for a new one…';
+const PAUSED = 'Goo is paused by PeriPrint right now';
+const DISARM_TEXT = {
+  grace: 'Not armed: the connection was lost. Arm again.',
+  max_time: 'Not armed: the time limit was reached. Arm again.',
+  admin: 'Not armed: PeriPrint support disarmed this.',
+  kill_switch: PAUSED,
+  suspended: 'Not armed: your PeriPrint account is paused.',
+};
+
+const coerceSource = (s) => (typeof s === 'string' && Object.hasOwn(GO_SOURCES, s) ? s : 'last');
+const coerceField = (source, f) => (validField(source, f) ? f : defaultFieldFor(source));
+
+export function createWatchHub({
+  goo, getSettings, logEvent,
+  now = Date.now,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (t) => clearTimeout(t),
+  newId = randomUUID,
+}) {
+  const pollers = new Map(); // `${gooId}|${source}` -> poller
+  const watchById = new Map(); // watchId -> watch
+  const delivers = new Map(); // userId -> deliver(msg), while the phone is connected
+  const graceTimers = new Map(); // userId -> timer, while watches wait for the phone to come back
+  const held = new Map(); // userId -> Map(firedId -> { item, timer }), until ack or expiry
+  const arming = new Map(); // `${userId}|${source}` -> { userId, gen } of the arm whose baseline is in flight
+  let armGen = 0;
+  let killed = false;
+
+  const push = (userId, msg) => { delivers.get(userId)?.(msg); };
+  const paused = () => killed || getSettings().killSwitch;
+  const userWatches = (userId) => [...watchById.values()].filter((w) => w.userId === userId);
+  const log = (w, type, extra) => logEvent({ type, userId: w.userId, deviceId: w.deviceId, source: w.source, field: w.field, ...extra });
+
+  // --- pollers ---
+
+  // The next poll starts after the current one finished. On errors it backs off like
+  // GoWatcher, but never polls faster than pollMs (read now, so a settings change applies).
+  function schedule(p) {
+    const { pollMs } = getSettings();
+    const delay = p.errors ? Math.max(pollMs, Math.min(MAX_BACKOFF_MS, pollMs * 2 ** Math.min(3, p.errors))) : pollMs;
+    p.timer = setTimer(() => tick(p), delay);
+  }
+
+  async function tick(p) {
+    p.timer = null;
+    const seq = ++p.seq;
+    let json;
+    try {
+      json = await goo.fetchSource(p.source, p.gooId);
+    } catch {
+      json = { error: 'go_unreachable' }; // fetchSource shouldn't reject; never let a poller die silently
+    }
+    if (p.stopped) return; // its last subscriber left while the fetch was in flight
+    p.last = { json, at: now() };
+    const head = readGo(p.source, json); // error and fatal don't depend on the field
+    if (head.error && !head.fatal) p.errors++;
+    const recovered = !head.error && p.errors > 0;
+    if (recovered) p.errors = 0;
+    for (const w of [...p.subs]) {
+      // Ordering guard: a poll that started before this watch joined may hold older Goo
+      // data than its baseline, so the watch only reads polls started after it joined.
+      if (seq <= w.joinSeq) continue;
+      if (head.fatal) {
+        removeWatch(w);
+        push(w.userId, { type: 'state', state: 'error', detail: head.error, watchId: w.watchId });
+        log(w, 'goo_error', { detail: { error: head.error } });
+      } else if (head.error) {
+        if (p.errors === 1) log(w, 'goo_error', { detail: { error: head.error } }); // first of a streak
+        push(w.userId, { type: 'state', state: 'armed', detail: `${head.error}. Still watching…`, watchId: w.watchId });
+      } else {
+        if (recovered) push(w.userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
+        evaluate(w, json);
+      }
+    }
+    if (!p.stopped) schedule(p);
+  }
+
+  // Same rules as GoWatcher._tick: new = a sig other than the baseline, with a value.
+  // Settle sources also need the same { sig, value } on two polls in a row.
+  function evaluate(w, json) {
+    const r = readGo(w.source, json, w.field);
+    if (!(r.sig && r.sig !== w.baseline && r.value)) { w.settle = null; return; }
+    if (sourceFor(w.source).settle && !(w.settle && w.settle.sig === r.sig && w.settle.value === r.value)) {
+      w.settle = { sig: r.sig, value: r.value };
+      return;
+    }
+    fire(w, r.value);
+  }
+
+  function join(w) {
+    const key = `${w.gooId}|${w.source}`;
+    let p = pollers.get(key);
+    if (!p) {
+      p = { key, gooId: w.gooId, source: w.source, subs: new Set(), timer: null, seq: 0, errors: 0, last: null, stopped: false };
+      pollers.set(key, p);
+      schedule(p);
+    }
+    w.poller = p;
+    w.joinSeq = p.seq;
+    p.subs.add(w);
+  }
+
+  function stopPoller(p) {
+    p.stopped = true;
+    if (p.timer) clearTimer(p.timer);
+    p.timer = null;
+    if (pollers.get(p.key) === p) pollers.delete(p.key);
+  }
+
+  // --- watches ---
+
+  function removeWatch(w) {
+    watchById.delete(w.watchId);
+    clearTimer(w.maxTimer);
+    w.poller.subs.delete(w);
+    if (!w.poller.subs.size) stopPoller(w.poller);
+    if (!userWatches(w.userId).length) clearGrace(w.userId);
+  }
+
+  function fire(w, value) {
+    removeWatch(w);
+    const item = { id: newId(), value, source: w.source, field: w.field };
+    if (!held.has(w.userId)) held.set(w.userId, new Map());
+    const timer = setTimer(() => ack(w.userId, item.id), getSettings().firedHoldMinutes * 60_000);
+    held.get(w.userId).set(item.id, { item, timer });
+    push(w.userId, { type: 'fired', ...item });
+    log(w, 'fire', { value });
+  }
+
+  function ack(userId, firedId) {
+    const mine = held.get(userId);
+    const entry = mine?.get(firedId);
+    if (!entry) return;
+    clearTimer(entry.timer);
+    mine.delete(firedId);
+    if (!mine.size) held.delete(userId);
+  }
+
+  // Watches survive graceSeconds without a phone connected.
+  function startGrace(userId) {
+    if (delivers.has(userId) || graceTimers.has(userId) || !userWatches(userId).length) return;
+    graceTimers.set(userId, setTimer(() => {
+      graceTimers.delete(userId);
+      disarm(userId, 'grace');
+    }, getSettings().graceSeconds * 1000));
+  }
+
+  function clearGrace(userId) {
+    if (!graceTimers.has(userId)) return;
+    clearTimer(graceTimers.get(userId));
+    graceTimers.delete(userId);
+  }
+
+  function disarm(userId, why, watchId) {
+    if (watchId == null) {
+      for (const [key, a] of arming) if (a.userId === userId) arming.delete(key);
+    }
+    for (const w of userWatches(userId)) {
+      if (watchId != null && w.watchId !== watchId) continue;
+      removeWatch(w);
+      push(userId, why === 'user'
+        ? { type: 'state', state: 'idle', detail: '', watchId: w.watchId }
+        : { type: 'state', state: 'error', detail: DISARM_TEXT[why], watchId: w.watchId });
+      log(w, 'disarm', { detail: { why } });
+    }
+  }
+
+  function refuse(userId, error, fatal) {
+    push(userId, { type: 'state', state: 'error', detail: error });
+    return { ok: false, error, fatal };
+  }
+
+  async function arm({ userId, deviceId, gooId, source, field, maxArmMinutes }) {
+    const src = coerceSource(source);
+    const fld = coerceField(src, field);
+    if (paused()) return refuse(userId, PAUSED, false);
+    push(userId, { type: 'state', state: 'arming', detail: ARMING });
+
+    // A disarm of all the user's watches, a newer arm on this source or the kill switch
+    // removes or replaces this entry, which cancels the arm.
+    const key = `${userId}|${src}`;
+    const gen = ++armGen;
+    arming.set(key, { userId, gen });
+    const current = () => arming.get(key)?.gen === gen;
+
+    // Baseline from a fresh fetch, retried on network errors so a flaky moment
+    // doesn't turn an old search into a "new" one.
+    let base;
+    for (let i = 0; i < BASELINE_TRIES && current(); i++) {
+      base = readGo(src, await goo.fetchSource(src, gooId), fld);
+      if (!base.net) break;
+    }
+    if (!current()) return { ok: false, error: 'Disarmed', fatal: false }; // superseded: say nothing more
+    arming.delete(key);
+    if (paused()) return refuse(userId, PAUSED, false); // switched on while the baseline was in flight
+    if (base.fatal || base.net) {
+      logEvent({ type: 'goo_error', userId, deviceId, source: src, field: fld, detail: { error: base.error } });
+      return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
+    }
+
+    const old = userWatches(userId).find((w) => w.source === src);
+    const w = { watchId: newId(), userId, deviceId, gooId, source: src, field: fld, armedAt: now(), baseline: base.sig, settle: null };
+    w.maxTimer = setTimer(() => disarm(userId, 'max_time', w.watchId), maxArmMinutes * 60_000);
+    watchById.set(w.watchId, w);
+    join(w);
+    if (old) removeWatch(old); // replaced silently: no push, no disarm event
+    push(userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
+    startGrace(userId); // the phone may have dropped while the baseline was in flight
+    return { ok: true, watchId: w.watchId };
+  }
+
+  async function peek({ gooId, source, field }) {
+    const src = coerceSource(source);
+    const p = pollers.get(`${gooId}|${src}`);
+    const json = p?.last && now() - p.last.at < PEEK_FRESH_MS ? p.last.json : await goo.fetchSource(src, gooId);
+    const { value, error } = readGo(src, json, coerceField(src, field));
+    return { value, error };
+  }
+
+  function setKillSwitch(on) {
+    killed = Boolean(on);
+    if (!killed) return;
+    arming.clear();
+    for (const userId of new Set([...watchById.values()].map((w) => w.userId))) disarm(userId, 'kill_switch');
+  }
+
+  // Shutdown (and tests): every timer cleared and all state dropped, silently.
+  function stopAll() {
+    for (const p of pollers.values()) {
+      p.stopped = true;
+      if (p.timer) clearTimer(p.timer);
+    }
+    for (const w of watchById.values()) clearTimer(w.maxTimer);
+    for (const t of graceTimers.values()) clearTimer(t);
+    for (const mine of held.values()) for (const { timer } of mine.values()) clearTimer(timer);
+    for (const m of [pollers, watchById, delivers, graceTimers, held, arming]) m.clear();
+    killed = false;
+  }
+
+  return {
+    arm,
+    disarm,
+    attach(userId, deliver) {
+      delivers.set(userId, deliver);
+      clearGrace(userId);
+    },
+    detach(userId) {
+      delivers.delete(userId);
+      startGrace(userId);
+    },
+    ack,
+    pending: (userId) => [...(held.get(userId)?.values() ?? [])].map(({ item }) => ({ ...item })),
+    watches: (userId) => userWatches(userId).map(({ watchId, source, field, armedAt }) => ({ watchId, source, field, armedAt })),
+    count: (userId) => userWatches(userId).length,
+    peek,
+    live: () => [...watchById.values()].map((w) => ({
+      userId: w.userId, gooId: w.gooId, source: w.source, field: w.field, armedAt: w.armedAt, subscribers: w.poller.subs.size,
+    })),
+    setKillSwitch,
+    stopAll,
+  };
+}
