@@ -5,6 +5,7 @@
 // Pure module: the Goo fetcher, settings, event log, clock, timers and ids are injected.
 import { randomUUID } from 'node:crypto';
 import { GO_SOURCES, sourceFor, validField, defaultFieldFor, readGo } from '../src/integrations/goSources.js';
+import { DEFAULTS } from './settings.js';
 
 const BASELINE_TRIES = 3; // baseline fetches while the answer is a network error
 const MAX_BACKOFF_MS = 8000;
@@ -39,11 +40,20 @@ export function createWatchHub({
   const arming = new Map(); // `${userId}|${source}` -> { userId, gen } of the arm whose baseline is in flight
   let armGen = 0;
   let killed = false;
+  let lastSettings = DEFAULTS;
 
-  const push = (userId, msg) => { delivers.get(userId)?.(msg); };
-  const paused = () => killed || getSettings().killSwitch;
+  // Callbacks are best-effort (logEvent and getSettings read SQLite): a throw never breaks
+  // a poll, a timer or an arm. A failed push or log is lost; settings fall back to the last good read.
+  const push = (userId, msg) => { try { delivers.get(userId)?.(msg); } catch { /* lost */ } };
+  const log = (w, type, extra) => {
+    try { logEvent({ type, userId: w.userId, deviceId: w.deviceId, source: w.source, field: w.field, ...extra }); } catch { /* lost */ }
+  };
+  const settings = () => {
+    try { lastSettings = getSettings(); } catch { /* keep the last good settings */ }
+    return lastSettings;
+  };
+  const paused = () => killed || settings().killSwitch;
   const userWatches = (userId) => [...watchById.values()].filter((w) => w.userId === userId);
-  const log = (w, type, extra) => logEvent({ type, userId: w.userId, deviceId: w.deviceId, source: w.source, field: w.field, ...extra });
 
   // fetchSource shouldn't reject; if it ever does, that's an unreachable Goo, so no poller
   // dies silently and arm()/peek() never reject because of a fetch.
@@ -60,38 +70,44 @@ export function createWatchHub({
   // The next poll starts after the current one finished. On errors it backs off like
   // GoWatcher, but never polls faster than pollMs (read now, so a settings change applies).
   function schedule(p) {
-    const { pollMs } = getSettings();
+    const { pollMs } = settings();
     const delay = p.errors ? Math.max(pollMs, Math.min(MAX_BACKOFF_MS, pollMs * 2 ** Math.min(3, p.errors))) : pollMs;
     p.timer = setTimer(() => tick(p), delay);
   }
 
+  // Runs from a timer: its promise must never reject, and the poller must keep going.
   async function tick(p) {
     p.timer = null;
-    const seq = ++p.seq;
-    const json = await fetchJson(p.source, p.gooId);
-    if (p.stopped) return; // its last subscriber left while the fetch was in flight
-    p.last = { json, at: now() };
-    const head = readGo(p.source, json); // error and fatal don't depend on the field
-    if (head.error && !head.fatal) p.errors++;
-    const recovered = !head.error && p.errors > 0;
-    if (recovered) p.errors = 0;
-    for (const w of [...p.subs]) {
-      // Ordering guard: a poll that started before this watch joined may hold older Goo
-      // data than its baseline, so the watch only reads polls started after it joined.
-      if (seq <= w.joinSeq) continue;
-      if (head.fatal) {
-        removeWatch(w);
-        push(w.userId, { type: 'state', state: 'error', detail: head.error, watchId: w.watchId });
-        log(w, 'goo_error', { detail: { error: head.error } });
-      } else if (head.error) {
-        if (p.errors === 1) log(w, 'goo_error', { detail: { error: head.error } }); // first of a streak
-        push(w.userId, { type: 'state', state: 'armed', detail: `${head.error}. Still watching…`, watchId: w.watchId });
-      } else {
-        if (recovered) push(w.userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
-        evaluate(w, json);
+    try {
+      const seq = ++p.seq;
+      const json = await fetchJson(p.source, p.gooId);
+      if (p.stopped) return; // its last subscriber left while the fetch was in flight
+      p.last = { json, at: now() };
+      const head = readGo(p.source, json); // error and fatal don't depend on the field
+      if (head.error && !head.fatal) p.errors++;
+      const recovered = !head.error && p.errors > 0;
+      if (recovered) p.errors = 0;
+      for (const w of [...p.subs]) {
+        // Ordering guard: a poll that started before this watch joined may hold older Goo
+        // data than its baseline, so the watch only reads polls started after it joined.
+        if (seq <= w.joinSeq) continue;
+        if (head.fatal) {
+          removeWatch(w);
+          push(w.userId, { type: 'state', state: 'error', detail: head.error, watchId: w.watchId });
+          log(w, 'goo_error', { detail: { error: head.error } });
+        } else if (head.error) {
+          if (p.errors === 1) log(w, 'goo_error', { detail: { error: head.error } }); // first of a streak
+          push(w.userId, { type: 'state', state: 'armed', detail: `${head.error}. Still watching…`, watchId: w.watchId });
+        } else {
+          if (recovered) push(w.userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
+          evaluate(w, json);
+        }
       }
+    } catch {
+      // unexpected: skip the rest of this poll, the next one still runs
+    } finally {
+      if (!p.stopped) schedule(p);
     }
-    if (!p.stopped) schedule(p);
   }
 
   // Same rules as GoWatcher._tick: new = a sig other than the baseline, with a value.
@@ -109,14 +125,15 @@ export function createWatchHub({
   function join(w) {
     const key = `${w.gooId}|${w.source}`;
     let p = pollers.get(key);
-    if (!p) {
+    const created = !p;
+    if (created) {
       p = { key, gooId: w.gooId, source: w.source, subs: new Set(), timer: null, seq: 0, errors: 0, last: null, stopped: false };
       pollers.set(key, p);
-      schedule(p);
     }
-    w.poller = p;
+    w.poller = p; // linked before the first poll is scheduled
     w.joinSeq = p.seq;
     p.subs.add(w);
+    if (created) schedule(p);
   }
 
   function stopPoller(p) {
@@ -140,7 +157,7 @@ export function createWatchHub({
     removeWatch(w);
     const item = { id: newId(), value, source: w.source, field: w.field };
     if (!held.has(w.userId)) held.set(w.userId, new Map());
-    const timer = setTimer(() => ack(w.userId, item.id), getSettings().firedHoldMinutes * 60_000);
+    const timer = setTimer(() => ack(w.userId, item.id), settings().firedHoldMinutes * 60_000);
     held.get(w.userId).set(item.id, { item, timer });
     push(w.userId, { type: 'fired', ...item });
     log(w, 'fire', { value });
@@ -161,7 +178,7 @@ export function createWatchHub({
     graceTimers.set(userId, setTimer(() => {
       graceTimers.delete(userId);
       disarm(userId, 'grace');
-    }, getSettings().graceSeconds * 1000));
+    }, settings().graceSeconds * 1000));
   }
 
   function clearGrace(userId) {
@@ -170,16 +187,30 @@ export function createWatchHub({
     graceTimers.delete(userId);
   }
 
-  function disarm(userId, why, watchId) {
-    if (watchId == null) {
-      for (const [key, a] of arming) if (a.userId === userId) arming.delete(key);
+  // What a disarm pushes: idle for the user's own, else the reason. An arm has no watchId yet.
+  function disarmState(why, watchId) {
+    const msg = why === 'user'
+      ? { type: 'state', state: 'idle', detail: '' }
+      : { type: 'state', state: 'error', detail: DISARM_TEXT[why] };
+    return watchId === undefined ? msg : { ...msg, watchId };
+  }
+
+  // Cancels the in-flight arms of one user (of everyone when userId is undefined) and tells
+  // each phone why. The arm() resolves 'Disarmed'; no watch existed, so no disarm event.
+  function cancelArms(why, userId) {
+    for (const [key, a] of arming) {
+      if (userId !== undefined && a.userId !== userId) continue;
+      arming.delete(key);
+      push(a.userId, disarmState(why));
     }
+  }
+
+  function disarm(userId, why, watchId) {
+    if (watchId == null) cancelArms(why, userId);
     for (const w of userWatches(userId)) {
       if (watchId != null && w.watchId !== watchId) continue;
       removeWatch(w);
-      push(userId, why === 'user'
-        ? { type: 'state', state: 'idle', detail: '', watchId: w.watchId }
-        : { type: 'state', state: 'error', detail: DISARM_TEXT[why], watchId: w.watchId });
+      push(userId, disarmState(why, w.watchId));
       log(w, 'disarm', { detail: { why } });
     }
   }
@@ -213,7 +244,7 @@ export function createWatchHub({
     arming.delete(key);
     if (paused()) return refuse(userId, PAUSED, false); // switched on while the baseline was in flight
     if (base.fatal || base.net) {
-      logEvent({ type: 'goo_error', userId, deviceId, source: src, field: fld, detail: { error: base.error } });
+      log({ userId, deviceId, source: src, field: fld }, 'goo_error', { detail: { error: base.error } });
       return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
     }
 
@@ -239,7 +270,7 @@ export function createWatchHub({
   function setKillSwitch(on) {
     killed = Boolean(on);
     if (!killed) return;
-    arming.clear();
+    cancelArms('kill_switch');
     for (const userId of new Set([...watchById.values()].map((w) => w.userId))) disarm(userId, 'kill_switch');
   }
 
