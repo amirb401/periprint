@@ -109,7 +109,58 @@ test('200 with an HTML body gives go_bad_json', async () => {
 
 test('500 with non-JSON gives go_bad_json with the status', async () => {
   const u = upstream({ status: 500, body: 'boom' });
-  assert.deepEqual(await make(u).goo.fetchSource('last', '1'), { error: 'go_bad_json', status: 500 });
+  const { goo, seen } = make(u);
+  assert.deepEqual(await goo.fetchSource('last', '1'), { error: 'go_bad_json', status: 500 });
+  assert.deepEqual(seen, [{ ok: false, challenge: false }]);
+});
+
+test('JSON that is not a plain object gives go_bad_json', async () => {
+  for (const body of ['null', '[1,2]', '5', '"s"', 'true']) {
+    const u = upstream({ status: 200, body });
+    const { goo, seen } = make(u);
+    assert.deepEqual(await goo.fetchSource('last', '1'), { error: 'go_bad_json', status: 200 }, body);
+    assert.deepEqual(seen, [{ ok: false, challenge: false }], body);
+  }
+});
+
+test('a redirect body is drained', async () => {
+  let drained = false;
+  const fetchFn = async () => ({ status: 301, headers: { get: () => null }, text: async () => { drained = true; return ''; } });
+  const r = await createGooFetcher({ fetchFn, origin: ORIGIN, userAgent: UA }).fetchSource('last', '1');
+  assert.equal(r.error, 'go_redirected');
+  assert.equal(drained, true);
+});
+
+test('timeout (TimeoutError) gives go_unreachable, one onCall', async () => {
+  const err = new Error('timed out');
+  err.name = 'TimeoutError';
+  const { goo, seen } = make(upstream(err));
+  assert.deepEqual(await goo.fetchSource('last', '1'), { error: 'go_unreachable' });
+  assert.deepEqual(seen, [{ ok: false, challenge: false }]);
+});
+
+test('challenge then thrown fetch gives go_unreachable', async () => {
+  const u = upstream((url, n) => (n === 1 ? challenge : new Error('reset')));
+  const { goo, seen } = make(u);
+  assert.deepEqual(await goo.fetchSource('last', '1'), { error: 'go_unreachable' });
+  assert.deepEqual(seen, [{ ok: false, challenge: true }, { ok: false, challenge: false }]);
+});
+
+test('challenge then redirect gives go_redirected', async () => {
+  const u = upstream((url, n) => (n === 1 ? challenge : { status: 302, body: '' }));
+  assert.deepEqual(await make(u).goo.fetchSource('last', '1'), { error: 'go_redirected', status: 302 });
+});
+
+test('synthetic errors never contain the user agent', async () => {
+  const cases = [
+    upstream({ status: 302, body: '' }), upstream(challenge), upstream(new Error(UA)),
+    upstream({ status: 500, body: 'boom' }), upstream({ body: 'null' }),
+  ];
+  for (const u of cases) {
+    const r = await make(u).goo.fetchSource('last', '1');
+    assert.ok(r.error);
+    assert.ok(!JSON.stringify(r).includes(UA));
+  }
 });
 
 test('unknown source or bad id throws and makes no call', async () => {

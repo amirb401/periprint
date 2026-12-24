@@ -35,6 +35,7 @@ export function createGooFetcher({
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (res.status >= 300 && res.status < 400) {
+          await res.text().catch(() => {}); // drain so the connection is released
           onCall({ ok: false, challenge: false });
           return { error: 'go_redirected', status: res.status };
         }
@@ -52,6 +53,10 @@ export function createGooFetcher({
       try {
         json = JSON.parse(text);
       } catch {
+        onCall({ ok: false, challenge: false });
+        return { error: 'go_bad_json', status: res.status };
+      }
+      if (json === null || typeof json !== 'object' || Array.isArray(json)) {
         onCall({ ok: false, challenge: false });
         return { error: 'go_bad_json', status: res.status };
       }
