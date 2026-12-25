@@ -335,10 +335,27 @@ test('another verified Google account gives not_admin with its email', async () 
   assert.deepEqual(result, { ok: false, reason: 'not_admin', email: 'someone@else.example' });
 });
 
-test('the admin’s email matches whatever its case or surrounding spaces', async () => {
+test('the admin’s email matches in any ASCII case; padding is trimmed from the config, not the token', async () => {
   assert.deepEqual((await signIn(tokenReply({ email: 'oWNER@example.COM' }))).result, { ok: true, email: 'oWNER@example.COM' });
-  assert.deepEqual((await signIn(tokenReply({ email: ' owner@example.com ' }))).result, { ok: true, email: ' owner@example.com ' });
+  assert.deepEqual((await signIn(tokenReply({ email: ' owner@example.com ' }))).result,
+    { ok: false, reason: 'not_admin', email: ' owner@example.com ' });
   assert.deepEqual((await signIn(undefined, { adminEmail: '  owner@EXAMPLE.com\t' })).result, OK);
+});
+
+test('the email check folds ASCII case only, so Unicode lookalikes are not the admin', async () => {
+  const kelvin = 'Kate@example.com'; // U+212A KELVIN SIGN in place of the K
+  assert.equal(kelvin.toLowerCase(), 'kate@example.com'); // why toLowerCase() must not be used
+  const lookalikes = [ // [adminEmail, token email]
+    ['kate@example.com', kelvin],
+    [kelvin, 'kate@example.com'],
+    ['admin@example.com', 'аdmin@example.com'], // U+0430 CYRILLIC SMALL LETTER A
+  ];
+  for (const [adminEmail, email] of lookalikes) {
+    const { result } = await signIn(tokenReply({ email }), { adminEmail });
+    assert.deepEqual(result, { ok: false, reason: 'not_admin', email }, `${adminEmail} vs ${email}`);
+  }
+  const { result } = await signIn(tokenReply({ email: 'ADMIN@EXAMPLE.COM' }), { adminEmail: 'admin@example.com' });
+  assert.deepEqual(result, { ok: true, email: 'ADMIN@EXAMPLE.COM' });
 });
 
 test('at most 1,000 states are pending: the 1,001st start() drops the oldest', async () => {
@@ -373,6 +390,15 @@ test('configured needs all four values; otherwise start() throws and finish() gi
       assert.deepEqual(await auth.finish({ code: CODE, state: 's', cookieState: 's' }), { ok: false, reason: 'not_configured' }, label);
       assert.equal(calls.length, 0, label);
     }
+  }
+});
+
+test('timeoutMs must be a positive safe integer, or the constructor throws a TypeError', async () => {
+  for (const timeoutMs of ['10000', 1.5, -1, 0, NaN, Infinity, null]) {
+    assert.throws(() => setup({ timeoutMs }), TypeError, String(timeoutMs));
+  }
+  for (const options of [{}, { timeoutMs: 20 }]) {
+    assert.deepEqual((await signIn(undefined, options)).result, OK, JSON.stringify(options));
   }
 });
 

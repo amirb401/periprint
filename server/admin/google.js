@@ -21,6 +21,9 @@ const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const random32 = () => randomBytes(32).toString('base64url');
 const s256 = (verifier) => createHash('sha256').update(verifier).digest('base64url');
+// Folds the case of ASCII letters only. String toLowerCase() applies Unicode case mapping, which
+// turns lookalikes such as U+212A KELVIN SIGN into ASCII 'k'.
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 // The claims of a header.payload.signature token, or null when the payload isn't a base64url JSON
 // object. The alphabet is checked first because Node's decoder silently skips junk characters.
@@ -39,6 +42,8 @@ export function createGoogleAuth({
   clientId: rawClientId, clientSecret: rawClientSecret, redirectUri: rawRedirectUri, adminEmail: rawAdminEmail,
   fetchFn = fetch, now = Date.now, timeoutMs = 10_000,
 }) {
+  // AbortSignal.timeout() throws on a bad value, which inside finish() would pass for google_unreachable.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new TypeError('timeoutMs must be a positive safe integer');
   // Trimmed once, here, and only the trimmed copies are used below: a stray space or newline in an
   // env value would otherwise count as configured but never sign in.
   const clientId = trimmed(rawClientId);
@@ -122,7 +127,8 @@ export function createGoogleAuth({
         || !Number.isFinite(exp) || exp * 1000 + EXP_LEEWAY_MS <= now()
         || (verified !== true && verified !== 'true') || !nonEmpty(email)) return fail('bad_token');
 
-      if (email.trim().toLowerCase() !== adminEmail.toLowerCase()) return { ok: false, reason: 'not_admin', email };
+      // The token's email exactly as received (no trimming) against the trimmed ADMIN_EMAIL.
+      if (asciiLower(email) !== asciiLower(adminEmail)) return { ok: false, reason: 'not_admin', email };
       return { ok: true, email };
     } catch {
       return fail('server_error');
