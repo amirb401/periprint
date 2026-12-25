@@ -1190,7 +1190,7 @@ test('the nonce signs one attempt only and never comes from the client', async (
   assert.equal(g.events('auth_ok').length, 1);
 });
 
-test('an unexpected error while handling activate/auth replies server_error and closes 1011', async (t) => {
+test('an unexpected error on a message before auth replies server_error and closes 1011, whatever the message', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   const g = setup();
   const phone = await g.activateNew();
@@ -1226,10 +1226,25 @@ test('an unexpected error while handling activate/auth replies server_error and 
   assert.deepEqual(e.sent.slice(1), [SERVER_ERROR]);
   assert.deepEqual(e.closes, [1011]);
 
+  // and failures outside any handler (the session's clock, which the message cap reads
+  // first), whatever the message: a valid auth or a ping
+  for (const kind of ['auth', 'ping']) {
+    const f = g.connect({ now: () => { throw new Error('clock broke'); } });
+    await f.msg(kind === 'auth' ? { type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(f.nonce) } : { type: 'ping' });
+    assert.deepEqual(f.sent.slice(1), [SERVER_ERROR], kind);
+    assert.deepEqual(f.closes, [1011], kind);
+    assert.equal(f.session.userId, null);
+    await f.msg({ type: 'ping' }); // closed: nothing more is handled
+    assert.equal(f.sent.length, 2);
+  }
+  assert.deepEqual(g.registry.all().map((x) => x.session), [phone.session]);
+
   assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [
     ['session error:', 'auth', 'disk I/O error'],
     ['session error:', 'activate', 'disk I/O error'],
     ['session error:', 'auth', 'limiter broke'],
+    ['session error:', null, 'clock broke'],
+    ['session error:', null, 'clock broke'],
   ]);
 });
 
@@ -1271,14 +1286,19 @@ test('an auth failing after it claimed the slot closes 1011; its onClose release
   ]);
 });
 
-test('an unexpected error replies server_error and keeps the socket open; onMessage never rejects', async (t) => {
+test('an unexpected error after auth replies server_error and keeps the socket open; onMessage never rejects', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   const g = setup();
   let broken = false;
+  let clockBroken = false;
   const a = await g.activateNew({
     getSettings: () => {
       if (broken) throw new Error('database is locked');
       return getSettings(g.db);
+    },
+    now: () => {
+      if (clockBroken) throw new Error('clock broke');
+      return g.now();
     },
   });
   await a.msg({ type: 'setGooId', gooId: '12' });
@@ -1286,11 +1306,19 @@ test('an unexpected error replies server_error and keeps the socket open; onMess
   await a.msg({ type: 'arm' });
   await a.msg({ type: 'peek' });
   await a.msg({ type: 'ping' });
-  assert.deepEqual(a.sent.slice(-3), [SERVER_ERROR, SERVER_ERROR, { type: 'pong' }]);
+  assert.deepEqual(a.sent.slice(-3), [SERVER_ERROR, SERVER_ERROR, PONG]);
+  // outside any handler too: the clock the message cap reads
+  clockBroken = true;
+  await a.msg({ type: 'ping' });
+  assert.deepEqual(a.sent.at(-1), SERVER_ERROR);
+  clockBroken = false;
+  await a.msg({ type: 'ping' });
+  assert.deepEqual(a.sent.at(-1), PONG);
   assert.deepEqual(a.closes, []);
   assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [
     ['session error:', 'arm', 'database is locked'],
     ['session error:', 'peek', 'database is locked'],
+    ['session error:', null, 'clock broke'],
   ]);
   broken = false;
   await a.msg({ type: 'arm' });

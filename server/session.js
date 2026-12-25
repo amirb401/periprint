@@ -23,9 +23,9 @@ const MESSAGE_WINDOW_MS = 60_000;
 // user, per 15 minutes (R61): a client stuck in a loop can't flood the event log.
 const LOG_THROTTLE_MS = 900_000;
 
-// Close codes. 4401 always follows a `refused` message; 1011 follows `server_error` when
-// activate/auth failed unexpectedly (its nonce is spent, so the socket is useless); 1008
-// follows `rate_limited` (the message cap).
+// Close codes. 4401 always follows a `refused` message; 1011 follows `server_error` when a
+// message that arrived before auth failed unexpectedly (an activate/auth may have spent the
+// nonce, so the socket is useless); 1008 follows `rate_limited` (the message cap).
 const CLOSE_RATE_LIMITED = 1008;
 const CLOSE_SERVER_ERROR = 1011;
 const CLOSE_AUTH_TIMEOUT = 4002;
@@ -293,8 +293,10 @@ export function createSession({
   // Never throws or rejects: the socket's handler doesn't await it.
   async function onMessage(text) {
     if (closed) return;
+    // Whether this message arrived before auth (activate/auth run synchronously, so a later
+    // message sees their result). An activate/auth that fails after claiming the slot still counts.
+    const beforeAuthMsg = userId === null;
     let handled = null; // the handler's message type, for the error report
-    let authAttempt = false;
     try {
       if (flooded()) return; // every frame counts, before anything is handled
       if (text === PING) return out({ type: 'pong' });
@@ -305,14 +307,14 @@ export function createSession({
       // Before auth, the socket stays open until the auth timeout: a client race isn't a refusal.
       if (!Object.hasOwn(handlers, msg.type)) return sendError(userId === null ? 'not_authenticated' : 'bad_message');
       handled = msg.type;
-      authAttempt = handlers === beforeAuth;
       await handlers[handled](msg);
     } catch (err) {
       try { sendError('server_error'); } catch { /* the socket is gone */ }
-      console.error('session error:', handled, err?.message); // metadata only
-      // An activate/auth spent the nonce: close (the client reconnects). Others stay open.
+      console.error('session error:', handled, err?.message); // metadata only (handled is null outside a handler)
+      // R55, generalised: any unexpected error on a message that arrived before auth closes
+      // 1011, whatever the message (the client reconnects). After auth the socket stays open.
       // A failure after registry.claim is cleaned up by onClose, which checks the slot's owner.
-      if (authAttempt && !closed) {
+      if (beforeAuthMsg && !closed) {
         try { shut(CLOSE_SERVER_ERROR); } catch { /* the socket is gone */ }
       }
     }
