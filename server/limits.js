@@ -28,15 +28,20 @@ export function createLimiter(now = Date.now) {
       keys.set(key, { hits: live, windowMs });
       return true;
     },
-    // The key's hits within the window, recording nothing. Like the sweep, it drops the
-    // key's expired hits, and the key itself once none are left.
+    // The key's hits within windowMs, recording nothing. Like the sweep, it prunes with the
+    // key's own window (from its last hit), never the caller's: a shorter windowMs drops no
+    // hit that hit() still counts, and a longer one sees only what a sweep would leave. The
+    // key goes once nothing is left within its own window.
     count(key, windowMs) {
       const e = keys.get(key);
       if (!e) return 0;
       const t = now();
-      e.hits = e.hits.filter((h) => h > t - windowMs);
-      if (!e.hits.length) keys.delete(key);
-      return e.hits.length;
+      e.hits = e.hits.filter((h) => h > t - e.windowMs);
+      if (!e.hits.length) {
+        keys.delete(key);
+        return 0;
+      }
+      return e.hits.filter((h) => h > t - windowMs).length;
     },
     size() { return keys.size; },
   };

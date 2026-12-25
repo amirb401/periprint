@@ -132,7 +132,7 @@ test('limiter count: the hits within the window, recording nothing', () => {
   assert.equal(l.hit('k', 3, 1000), true); // and its budget is free again
 });
 
-test('limiter count: prunes only that key, and deletes it once empty', () => {
+test('limiter count: prunes only that key, with the key’s own window, and deletes it once empty', () => {
   let t = 0;
   const l = createLimiter(() => t);
   l.hit('a', 5, 1000);
@@ -140,10 +140,37 @@ test('limiter count: prunes only that key, and deletes it once empty', () => {
   t = 1000;
   assert.equal(l.count('a', 1000), 0);
   assert.equal(l.size(), 1); // 'a' deleted; 'b' untouched
-  assert.equal(l.count('b', 2000), 1); // a longer window still sees b's hit
-  t = 2000;
+  // a longer window sees only what b's own 1 s window keeps (what a sweep would leave)
   assert.equal(l.count('b', 2000), 0);
   assert.equal(l.size(), 0);
+});
+
+test('limiter count: a shorter window drops no hit that hit() still counts, and keeps the key', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  assert.equal(l.hit('k', 2, 10_000), true);
+  t = 5000;
+  assert.equal(l.count('k', 1000), 0); // the hit at 0 is outside 1 s...
+  assert.equal(l.size(), 1); // ...but inside k's own 10 s window: kept
+  assert.equal(l.hit('k', 2, 10_000), true);
+  assert.equal(l.count('k', 1000), 1);
+  assert.equal(l.count('k', 10_000), 2); // both still kept
+  assert.equal(l.hit('k', 2, 10_000), false); // and both still count: the limit holds
+  t = 10_000;
+  assert.equal(l.hit('k', 2, 10_000), true); // the hit at 0 has slid out of the 10 s window
+});
+
+test('limiter count: a longer window gives the same answer whether or not a sweep ran', () => {
+  let t = 0;
+  const quiet = createLimiter(() => t);
+  const swept = createLimiter(() => t);
+  for (const l of [quiet, swept]) l.hit('k', 5, 90_000);
+  t = 50_000;
+  for (const l of [quiet, swept]) l.hit('k', 5, 90_000); // under 60 s: no sweep yet
+  t = 100_000; // k's hit at 0 is now past k's own 90 s window
+  swept.hit('other', 5, 1000); // runs the sweep in one of them only
+  assert.equal(quiet.count('k', 200_000), 1);
+  assert.equal(swept.count('k', 200_000), 1);
 });
 
 test('updateSettings refuses non-object patches and writes nothing', () => {
