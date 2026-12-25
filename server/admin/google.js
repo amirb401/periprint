@@ -13,6 +13,7 @@ const PENDING_MS = 600_000;
 const MAX_PENDING = 1000;
 const MAX_CODE = 2048;
 const EXP_LEEWAY_MS = 60_000;
+const MAX_TIMER_MS = 2 ** 31 - 1; // Node's timer ceiling, as in server/settings.js
 const B64U = /^[A-Za-z0-9_-]+$/;
 
 const fail = (reason) => ({ ok: false, reason });
@@ -42,8 +43,11 @@ export function createGoogleAuth({
   clientId: rawClientId, clientSecret: rawClientSecret, redirectUri: rawRedirectUri, adminEmail: rawAdminEmail,
   fetchFn = fetch, now = Date.now, timeoutMs = 10_000,
 }) {
-  // AbortSignal.timeout() throws on a bad value, which inside finish() would pass for google_unreachable.
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new TypeError('timeoutMs must be a positive safe integer');
+  // AbortSignal.timeout() throws on a bad value, and caps one above MAX_TIMER_MS at 1 ms; inside
+  // finish() either would pass for google_unreachable.
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMER_MS) {
+    throw new TypeError(`timeoutMs must be an integer from 1 to ${MAX_TIMER_MS}`);
+  }
   // Trimmed once, here, and only the trimmed copies are used below: a stray space or newline in an
   // env value would otherwise count as configured but never sign in.
   const clientId = trimmed(rawClientId);

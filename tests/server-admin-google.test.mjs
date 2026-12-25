@@ -393,10 +393,14 @@ test('configured needs all four values; otherwise start() throws and finish() gi
   }
 });
 
-test('timeoutMs must be a positive safe integer, or the constructor throws a TypeError', async () => {
+test('timeoutMs must be an integer from 1 to 2 ** 31 - 1, or the constructor throws a TypeError', async () => {
   for (const timeoutMs of ['10000', 1.5, -1, 0, NaN, Infinity, null]) {
     assert.throws(() => setup({ timeoutMs }), TypeError, String(timeoutMs));
   }
+  // Above the timer ceiling (as in server/settings.js), Node caps the timer at 1 ms or throws.
+  const errorName = (timeoutMs) => { try { setup({ timeoutMs }); return 'none'; } catch (err) { return err.name; } };
+  assert.deepEqual([2 ** 31, 2 ** 32].map(errorName), ['TypeError', 'TypeError']);
+  assert.doesNotThrow(() => setup({ timeoutMs: 2 ** 31 - 1 })); // the ceiling itself constructs; no timer is run
   for (const options of [{}, { timeoutMs: 20 }]) {
     assert.deepEqual((await signIn(undefined, options)).result, OK, JSON.stringify(options));
   }
