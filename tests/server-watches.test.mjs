@@ -71,7 +71,13 @@ function setup(overrides = {}) {
       if (clockFails) throw new Error('clock broke');
       return t;
     },
-    setTimer: (fn, ms) => { const h = { due: t + ms, fn, n: created++ }; timers.add(h); return h; },
+    setTimer: (fn, ms) => {
+      // Node runs a NaN or negative delay after 1 ms, but this clock would never run a NaN one.
+      if (!(Number.isFinite(ms) && ms >= 0)) errors.push(new Error(`setTimer got a bad delay: ${ms}`));
+      const h = { due: t + ms, fn, n: created++ };
+      timers.add(h);
+      return h;
+    },
     clearTimer: (h) => { timers.delete(h); },
     newId: () => `id${++ids}`,
   });
@@ -890,7 +896,8 @@ test('getSettings starts throwing mid-watch: polling goes on at the last good po
   assert.deepEqual(h.fetches.map((f) => f.at), [0, 1000, 2000]);
 });
 
-test('a throw inside a poll is contained: the timer never rejects and the next poll still runs', async () => {
+test('a throw inside a poll is contained and reported: the timer never rejects and the next poll still runs', async (t) => {
+  const reported = t.mock.method(console, 'error', () => {});
   const g = setup();
   const u = g.connect('u');
   g.show('12', 'last', lastSearch('old'));
@@ -899,9 +906,11 @@ test('a throw inside a poll is contained: the timer never rejects and the next p
   g.failClock(true);
   await g.advance(1000); // this poll throws right after its fetch
   assert.deepEqual(firedIn(u), []);
+  assert.deepEqual(reported.mock.calls.map((c) => c.arguments), [['watch hub: poll failed', 'Error', 'clock broke']]); // metadata only
   g.failClock(false);
   await g.advance(1000);
   assert.deepEqual(firedIn(u).map((m) => m.value), ['rome']);
+  assert.equal(reported.mock.callCount(), 1); // the good poll reported nothing
 });
 
 test('a throwing deliver loses only that push: the value is held and polling goes on', async () => {
@@ -1011,4 +1020,140 @@ test('disarming one user leaves another user’s arm in flight alone', async () 
   assert.deepEqual(await wArm, { ok: true, watchId: 'id1' });
   assert.deepEqual(u, [ARMING, { type: 'state', state: 'idle', detail: '' }]);
   assert.deepEqual(w, [ARMING, armed('id1')]); // told nothing about u's disarm
+});
+
+test('a re-arm replaces the old watch as it starts, so a re-arm that fails leaves no watch on that source', async () => {
+  const errorState = (detail) => ({ type: 'state', state: 'error', detail });
+  const unreachable = 'Go connection unreachable. Not armed.';
+  const cases = [
+    ['fatal', (g) => { g.show('12', 'last', { error: 'Invalid goo_id or PRO status required' }); return g.arm('u'); },
+      { ok: false, error: NOT_PRO, fatal: true }, errorState(NOT_PRO)],
+    ['non-fatal after 3 tries', (g) => { g.show('12', 'last', { error: 'go_unreachable' }); return g.arm('u'); },
+      { ok: false, error: unreachable, fatal: false }, errorState(unreachable)],
+    ['stored kill switch', async (g) => {
+      const baseline = g.hold();
+      const rearm = g.arm('u');
+      g.settings.killSwitch = true; // switched on while the baseline was in flight
+      baseline.resolve(lastSearch('old'));
+      const result = await rearm;
+      g.settings.killSwitch = false;
+      return result;
+    }, { ok: false, error: PAUSED, fatal: false }, errorState(PAUSED)],
+    ['cancelled', async (g) => {
+      const baseline = g.hold();
+      const rearm = g.arm('u');
+      g.hub.disarm('u', 'user'); // the old watch is already gone: only the arm is cancelled
+      baseline.resolve(lastSearch('old'));
+      return rearm;
+    }, DISARMED, { type: 'state', state: 'idle', detail: '' }],
+  ];
+  for (const [name, rearm, result, told] of cases) {
+    const g = setup();
+    const u = g.connect('u');
+    g.show('12', 'last', lastSearch('old'));
+    const first = (await g.arm('u')).watchId;
+    assert.deepEqual(await rearm(g), result, name);
+    assert.deepEqual(u, [ARMING, armed(first), ARMING, told], name); // nothing pushed for the replaced watch
+    assert.deepEqual(g.hub.live(), [], name);
+    assert.deepEqual(g.disarms(), [], name); // replaced silently
+    g.show('12', 'last', lastSearch('rome'));
+    await g.advance(10_000);
+    assert.deepEqual(firedIn(u), [], name); // the old watch can't fire
+    assert.equal(g.timers.size, 0, name);
+  }
+});
+
+test('a search that lands during a re-arm’s baseline is printed once, by the new watch', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  g.show('12', 'last', lastSearch('old'));
+  await g.arm('u'); // W1, baseline 'old'
+  const baseline = g.hold();
+  const rearm = g.arm('u'); // the re-arm starts: W1 goes now
+  const during = g.hub.live();
+  g.show('12', 'last', lastSearch('paris')); // a new search lands while the baseline is in flight
+  await g.advance(1000);
+  baseline.resolve(lastSearch('old')); // read before the search landed
+  assert.equal((await rearm).ok, true); // W2, baseline 'old'
+  await g.advance(1000); // W2's first poll
+  assert.deepEqual(firedIn(u).map((m) => m.value), ['paris']); // printed once, by W2
+  await g.advance(10_000);
+  assert.deepEqual(firedIn(u).map((m) => m.value), ['paris']);
+  assert.deepEqual(during, []); // no watch while the re-arm's baseline was in flight
+  assert.equal(g.fetches.length, 3); // W1's baseline, W2's baseline, W2's first poll
+});
+
+test('a re-arm on another gooId stops the old poller and starts one for the new gooId', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  g.show('a', 'last', lastSearch('old'));
+  g.show('b', 'last', lastSearch('old b'));
+  await g.arm('u', { gooId: 'a' });
+  await g.advance(1000); // one poll of a
+  const second = (await g.arm('u', { gooId: 'b' })).watchId;
+  assert.deepEqual(g.hub.live(), [{ userId: 'u', gooId: 'b', source: 'last', field: 'query', armedAt: 1000, subscribers: 1 }]);
+  assert.deepEqual(g.fetches.map((f) => f.gooId), ['a', 'a', 'b']);
+  await g.advance(3000);
+  assert.deepEqual(g.fetches.slice(3).map((f) => [f.gooId, f.at]), [['b', 2000], ['b', 3000], ['b', 4000]]); // none for a
+  g.show('b', 'last', lastSearch('paris'));
+  await g.advance(1000);
+  assert.deepEqual(firedIn(u), [{ type: 'fired', id: 'id3', value: 'paris', source: 'last', field: 'query' }]);
+  assert.deepEqual(u.filter((m) => m.watchId === second).map((m) => m.state), ['armed']);
+});
+
+test('a deliver that disarms the next subscriber or stops the hub mid-poll: no fire, push or hold timer for a removed watch', async () => {
+  const cases = [
+    ['disarm', (hub) => hub.disarm('b', 'user'), (wb) => [{ type: 'state', state: 'idle', detail: '', watchId: wb }], 1, [['disarm', 'b'], ['fire', 'a']]],
+    ['stopAll', (hub) => hub.stopAll(), () => [], 0, [['fire', 'a']]],
+  ];
+  for (const [name, reenter, bTail, timers, events] of cases) {
+    const g = setup();
+    const a = [];
+    g.hub.attach('a', (m) => { a.push(m); if (m.type === 'fired') reenter(g.hub); });
+    const b = g.connect('b');
+    g.show('12', 'last', lastSearch('old'));
+    await g.arm('a'); // a subscribed first, so the poll reaches a first
+    const wb = (await g.arm('b')).watchId;
+    g.show('12', 'last', lastSearch('rome'));
+    await g.advance(1000); // a fires, and its deliver removes b's watch mid-loop
+    assert.deepEqual(firedIn(a).map((m) => m.value), ['rome'], name);
+    assert.deepEqual(b, [ARMING, armed(wb), ...bTail(wb)], name); // no fired for b
+    assert.deepEqual(g.hub.pending('b'), [], name);
+    assert.equal(g.timers.size, timers, name); // a's hold timer at most: none for b, none at all after stopAll
+    assert.deepEqual(g.events.map((e) => [e.type, e.userId]), events, name);
+    assert.deepEqual(g.hub.live(), [], name);
+    const n = g.fetches.length;
+    await g.advance(10_000);
+    assert.equal(g.fetches.length, n, name); // the poller stopped
+  }
+});
+
+test('disarm with an unknown reason throws before changing anything', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  g.show('12', 'last', lastSearch('old'));
+  const { watchId } = await g.arm('u');
+  const baseline = g.hold();
+  const arming = g.arm('u', { source: 'last-deleted', field: 'last-deleted' });
+  for (const why of ['bogus', 'constructor', undefined]) {
+    assert.throws(() => g.hub.disarm('u', why), { name: 'TypeError', message: 'unknown disarm reason' });
+    assert.throws(() => g.hub.disarm('u', why, watchId), { name: 'TypeError', message: 'unknown disarm reason' });
+  }
+  baseline.resolve({ 'last-deleted': 'secret' });
+  assert.equal((await arming).ok, true); // the arm in flight was not cancelled
+  assert.deepEqual(g.hub.watches('u').map((w) => w.source), ['last', 'last-deleted']);
+  assert.deepEqual(u.filter((m) => m.state === 'idle' || m.state === 'error'), []); // nothing pushed
+  assert.deepEqual(g.events, []);
+});
+
+test('a re-arm refused by the kill switch as it starts changes nothing: the old watch stays', async () => {
+  const g = setup();
+  const u = g.connect('u');
+  g.show('12', 'last', lastSearch('old'));
+  const first = (await g.arm('u')).watchId;
+  g.settings.killSwitch = true; // the stored kill switch, seen as the re-arm starts
+  assert.deepEqual(await g.arm('u'), { ok: false, error: PAUSED, fatal: false });
+  assert.equal(g.fetches.length, 1); // refused before any fetch
+  assert.deepEqual(u, [ARMING, armed(first), { type: 'state', state: 'error', detail: PAUSED }]);
+  assert.deepEqual(g.hub.watches('u').map((w) => w.watchId), [first]); // removed only once the check passes
 });

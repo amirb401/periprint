@@ -88,6 +88,9 @@ export function createWatchHub({
       const recovered = !head.error && p.errors > 0;
       if (recovered) p.errors = 0;
       for (const w of [...p.subs]) {
+        // A callback earlier in this loop (deliver or logEvent calling disarm or stopAll)
+        // may have removed this watch: it gets nothing more.
+        if (!p.subs.has(w)) continue;
         // Ordering guard: a poll that started before this watch joined may hold older Goo
         // data than its baseline, so the watch only reads polls started after it joined.
         if (seq <= w.joinSeq) continue;
@@ -103,8 +106,9 @@ export function createWatchHub({
           evaluate(w, json);
         }
       }
-    } catch {
-      // unexpected: skip the rest of this poll, the next one still runs
+    } catch (e) {
+      // Unexpected: skip the rest of this poll; the next one still runs. Metadata only.
+      console.error('watch hub: poll failed', e?.name, e?.message);
     } finally {
       if (!p.stopped) schedule(p);
     }
@@ -200,6 +204,8 @@ export function createWatchHub({
   // resolves 'Disarmed' with no disarm event (no watch existed), and the phone gets a single
   // push for them, only when no watch push has told it already.
   function disarm(userId, why, watchId) {
+    // The whys come only from code (the session, admin and the hub's own timers).
+    if (why !== 'user' && !Object.hasOwn(DISARM_TEXT, why)) throw new TypeError('unknown disarm reason');
     let cancelled = false;
     if (watchId == null) {
       for (const [key, a] of arming) {
@@ -226,6 +232,11 @@ export function createWatchHub({
     const src = coerceSource(source);
     const fld = coerceField(src, field);
     if (paused()) return refuse(userId, PAUSED, false);
+    // A re-arm replaces the user's watch on this source now, silently (no push, no disarm
+    // event), like GoWatcher.arm: the old watch can't fire during the new baseline, and a
+    // re-arm that fails or is cancelled leaves no watch on this source.
+    const old = userWatches(userId).find((w) => w.source === src);
+    if (old) removeWatch(old);
     push(userId, { type: 'state', state: 'arming', detail: ARMING });
 
     // A disarm of all the user's watches, a newer arm on this source or the kill switch
@@ -251,12 +262,10 @@ export function createWatchHub({
       return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
     }
 
-    const old = userWatches(userId).find((w) => w.source === src);
     const w = { watchId: newId(), userId, deviceId, gooId, source: src, field: fld, armedAt: now(), baseline: base.sig, settle: null };
     w.maxTimer = setTimer(() => disarm(userId, 'max_time', w.watchId), maxArmMinutes * 60_000);
     watchById.set(w.watchId, w);
     join(w);
-    if (old) removeWatch(old); // replaced silently: no push, no disarm event
     push(userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
     startGrace(userId); // the phone may have dropped while the baseline was in flight
     return { ok: true, watchId: w.watchId };
@@ -282,6 +291,7 @@ export function createWatchHub({
   function stopAll() {
     for (const p of pollers.values()) {
       p.stopped = true;
+      p.subs.clear(); // a poll mid-loop skips the rest (see tick)
       if (p.timer) clearTimer(p.timer);
     }
     for (const w of watchById.values()) clearTimer(w.maxTimer);
