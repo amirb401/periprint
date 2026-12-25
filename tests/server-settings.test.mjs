@@ -113,6 +113,39 @@ test('limiter: a refusal never adds a key; live keys survive a sweep', () => {
   assert.equal(l.hit('busy', 2, 100_000), false); // both earlier hits still count
 });
 
+test('limiter count: the hits within the window, recording nothing', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  assert.equal(l.count('k', 1000), 0);
+  assert.equal(l.size(), 0); // counting an unknown key adds nothing
+  assert.equal(l.hit('k', 3, 1000), true);
+  t = 600;
+  assert.equal(l.hit('k', 3, 1000), true);
+  assert.equal(l.hit('k', 3, 1000), true);
+  assert.equal(l.hit('k', 3, 1000), false); // refused: not recorded
+  assert.equal(l.count('k', 1000), 3);
+  assert.equal(l.count('k', 1000), 3); // counting records nothing
+  t = 999;
+  assert.equal(l.count('k', 1000), 3);
+  t = 1000;
+  assert.equal(l.count('k', 1000), 2); // the hit at 0 slid out
+  assert.equal(l.hit('k', 3, 1000), true); // and its budget is free again
+});
+
+test('limiter count: prunes only that key, and deletes it once empty', () => {
+  let t = 0;
+  const l = createLimiter(() => t);
+  l.hit('a', 5, 1000);
+  l.hit('b', 5, 1000);
+  t = 1000;
+  assert.equal(l.count('a', 1000), 0);
+  assert.equal(l.size(), 1); // 'a' deleted; 'b' untouched
+  assert.equal(l.count('b', 2000), 1); // a longer window still sees b's hit
+  t = 2000;
+  assert.equal(l.count('b', 2000), 0);
+  assert.equal(l.size(), 0);
+});
+
 test('updateSettings refuses non-object patches and writes nothing', () => {
   const db = openDb();
   for (const bad of [null, [], [{ pollMs: 2000 }], 5]) {

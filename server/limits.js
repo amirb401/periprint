@@ -28,6 +28,16 @@ export function createLimiter(now = Date.now) {
       keys.set(key, { hits: live, windowMs });
       return true;
     },
+    // The key's hits within the window, recording nothing. Like the sweep, it drops the
+    // key's expired hits, and the key itself once none are left.
+    count(key, windowMs) {
+      const e = keys.get(key);
+      if (!e) return 0;
+      const t = now();
+      e.hits = e.hits.filter((h) => h > t - windowMs);
+      if (!e.hits.length) keys.delete(key);
+      return e.hits.length;
+    },
     size() { return keys.size; },
   };
 }
