@@ -32,22 +32,30 @@ const tokenReply = (over) => ({
   body: { access_token: ACCESS_TOKEN, expires_in: 3599, token_type: 'Bearer', scope: 'openid email', id_token: idToken(claims(over)) },
 });
 
-// Fake token endpoint. reply: an Error (the fetch rejects with it), { status = 200, body } where body
-// is what res.json() resolves to, or { status, raw } where raw is text res.json() cannot parse.
+// Fake token endpoint. reply is an Error (the fetch rejects with it) or { status = 200, ... } with
+// body (a JSON value, served as its JSON text), raw (text served as-is, e.g. not JSON) or readError
+// (reading the body rejects with it: the connection failed after the headers). stream is what
+// res.body is; by default a stub that counts cancel() calls.
 function fakeGoogle(reply) {
   const calls = [];
-  let jsonReads = 0;
+  const reads = { text: 0, json: 0, cancel: 0 };
   const fetchFn = async (url, init) => {
     calls.push({ url, init });
     if (reply instanceof Error) throw reply;
     const status = reply.status ?? 200;
+    const read = async () => {
+      if (reply.readError) throw reply.readError;
+      return 'raw' in reply ? reply.raw : JSON.stringify(reply.body);
+    };
     return {
       ok: status >= 200 && status < 300,
       status,
-      json: async () => { jsonReads++; return 'raw' in reply ? JSON.parse(reply.raw) : reply.body; },
+      body: 'stream' in reply ? reply.stream : { cancel: async () => { reads.cancel++; } },
+      text: async () => { reads.text++; return read(); },
+      json: async () => { reads.json++; return JSON.parse(await read()); },
     };
   };
-  return { calls, fetchFn, jsonReads: () => jsonReads };
+  return { calls, fetchFn, reads };
 }
 
 function setup({ reply = tokenReply(), ...options } = {}) {
@@ -229,11 +237,35 @@ test('the token request is aborted after timeoutMs: google_unreachable', async (
   assert.equal(signal.reason.name, 'TimeoutError');
 });
 
-test('a non-2xx answer gives google_refused, and Google’s error body is not read', async () => {
+test('a non-2xx answer gives google_refused; Google’s error body is cancelled, never read', async () => {
   for (const status of [400, 401, 403, 500, 503]) {
     const { result, google } = await signIn({ status, body: { error: 'invalid_grant', error_description: 'Bad Request' } });
     assert.deepEqual(result, { ok: false, reason: 'google_refused' }, String(status));
-    assert.equal(google.jsonReads(), 0, String(status));
+    assert.deepEqual(google.reads, { text: 0, json: 0, cancel: 1 }, String(status));
+  }
+});
+
+test('a body cancel that throws or rejects, or no body at all, still gives google_refused', async () => {
+  const streams = {
+    throws: { cancel() { throw new Error('cancel failed'); } },
+    rejects: { cancel: async () => { throw new Error('cancel failed'); } },
+    none: null,
+  };
+  for (const [label, stream] of Object.entries(streams)) {
+    const { result, google } = await signIn({ status: 400, body: { error: 'invalid_grant' }, stream });
+    assert.deepEqual(result, { ok: false, reason: 'google_refused' }, label);
+    assert.equal(google.reads.text + google.reads.json, 0, label);
+  }
+});
+
+test('a failure while reading the body is google_unreachable; malformed JSON is google_bad_response', async () => {
+  for (const readError of [new TypeError('terminated'), new DOMException('This operation was aborted', 'AbortError')]) {
+    const { result } = await signIn({ readError });
+    assert.deepEqual(result, { ok: false, reason: 'google_unreachable' }, readError.name);
+  }
+  for (const raw of ['{"id_token":', '<html>oops</html>', '']) {
+    const { result } = await signIn({ raw });
+    assert.deepEqual(result, { ok: false, reason: 'google_bad_response' }, JSON.stringify(raw));
   }
 });
 
@@ -344,10 +376,28 @@ test('configured needs all four values; otherwise start() throws and finish() gi
   }
 });
 
-test('finish() never throws: a broken fetch or clock gives server_error', async () => {
+test('config values are trimmed once, and only the trimmed values are used', async () => {
+  const redirect = 'https://x.test/admin/api/oauth/callback';
+  const { auth, calls } = setup({
+    clientId: ' cid \n', clientSecret: ' secret ', redirectUri: ` ${redirect} `, adminEmail: ' Admin@Example.com ',
+    reply: tokenReply({ aud: 'cid', email: 'admin@example.com' }),
+  });
+  assert.equal(auth.configured, true);
+  const { state, url } = auth.start();
+  const params = new URL(url).searchParams;
+  assert.equal(params.get('client_id'), 'cid');
+  assert.equal(params.get('redirect_uri'), redirect);
+  assert.deepEqual(await auth.finish({ code: CODE, state, cookieState: state }), { ok: true, email: 'admin@example.com' });
+  const form = new URLSearchParams(calls[0].init.body);
+  assert.equal(form.get('client_id'), 'cid');
+  assert.equal(form.get('client_secret'), 'secret');
+  assert.equal(form.get('redirect_uri'), redirect);
+});
+
+test('finish() never throws: a fetch that resolves to nothing is google_unreachable, a failing clock server_error', async () => {
   const broken = setup({ fetchFn: async () => null });
   const a = broken.auth.start();
-  assert.deepEqual(await broken.auth.finish({ code: CODE, state: a.state, cookieState: a.state }), { ok: false, reason: 'server_error' });
+  assert.deepEqual(await broken.auth.finish({ code: CODE, state: a.state, cookieState: a.state }), { ok: false, reason: 'google_unreachable' });
   let clockFails = false;
   const s = setup({ now: () => { if (clockFails) throw new Error('clock'); return T0; } });
   const b = s.auth.start();
@@ -362,8 +412,11 @@ test('no result carries the client secret, the code, the verifier or a token', a
     tokenReply({ email: 'someone@else.example' }), // not_admin
     tokenReply({ aud: 'someone-else' }), // bad_token
     { status: 400, body: { error: 'invalid_client', error_description: echo } }, // google_refused
+    { status: 400, body: { error: echo }, stream: { cancel: async () => { throw new Error(echo); } } }, // google_refused
     { body: { error: echo, access_token: ACCESS_TOKEN } }, // google_bad_response
+    { raw: `<html>${echo}</html>` }, // google_bad_response: not JSON
     new Error(echo), // google_unreachable
+    { readError: new TypeError(echo) }, // google_unreachable: failed while reading the body
   ];
   const reasons = new Set();
   for (const reply of replies) {

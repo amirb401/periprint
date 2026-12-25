@@ -17,7 +17,7 @@ const B64U = /^[A-Za-z0-9_-]+$/;
 
 const fail = (reason) => ({ ok: false, reason });
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
-const filled = (v) => typeof v === 'string' && v.trim() !== '';
+const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const random32 = () => randomBytes(32).toString('base64url');
 const s256 = (verifier) => createHash('sha256').update(verifier).digest('base64url');
@@ -36,9 +36,16 @@ function readClaims(idToken) {
 }
 
 export function createGoogleAuth({
-  clientId, clientSecret, redirectUri, adminEmail, fetchFn = fetch, now = Date.now, timeoutMs = 10_000,
+  clientId: rawClientId, clientSecret: rawClientSecret, redirectUri: rawRedirectUri, adminEmail: rawAdminEmail,
+  fetchFn = fetch, now = Date.now, timeoutMs = 10_000,
 }) {
-  const configured = [clientId, clientSecret, redirectUri, adminEmail].every(filled);
+  // Trimmed once, here, and only the trimmed copies are used below: a stray space or newline in an
+  // env value would otherwise count as configured but never sign in.
+  const clientId = trimmed(rawClientId);
+  const clientSecret = trimmed(rawClientSecret);
+  const redirectUri = trimmed(rawRedirectUri);
+  const adminEmail = trimmed(rawAdminEmail);
+  const configured = [clientId, clientSecret, redirectUri, adminEmail].every((v) => v !== '');
   const pending = new Map(); // state → { verifier, expiresAt }, oldest first
 
   function start() {
@@ -72,9 +79,9 @@ export function createGoogleAuth({
       if (!nonEmpty(code) || !nonEmpty(state) || !nonEmpty(cookieState) || code.length > MAX_CODE
         || state !== cookieState || !entry || entry.expiresAt <= now()) return fail('bad_state');
 
-      let res;
+      let text;
       try {
-        res = await fetchFn(GOOGLE_TOKEN_URL, {
+        const res = await fetchFn(GOOGLE_TOKEN_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
           body: new URLSearchParams({
@@ -88,13 +95,19 @@ export function createGoogleAuth({
           redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         });
+        if (!res.ok) {
+          // Google's error body is never read or echoed, only cancelled (best-effort, never awaited)
+          // so undici frees the connection now rather than at GC.
+          try { Promise.resolve(res.body?.cancel()).catch(() => {}); } catch { /* ignore */ }
+          return fail('google_refused');
+        }
+        text = await res.text();
       } catch {
-        return fail('google_unreachable'); // network error, timeout or redirect
+        return fail('google_unreachable'); // network error, timeout or redirect, before or during the body
       }
-      if (!res.ok) return fail('google_refused'); // Google's error body is neither read nor echoed
       let body;
       try {
-        body = await res.json();
+        body = JSON.parse(text);
       } catch {
         return fail('google_bad_response');
       }
@@ -109,7 +122,7 @@ export function createGoogleAuth({
         || !Number.isFinite(exp) || exp * 1000 + EXP_LEEWAY_MS <= now()
         || (verified !== true && verified !== 'true') || !nonEmpty(email)) return fail('bad_token');
 
-      if (email.trim().toLowerCase() !== adminEmail.trim().toLowerCase()) return { ok: false, reason: 'not_admin', email };
+      if (email.trim().toLowerCase() !== adminEmail.toLowerCase()) return { ok: false, reason: 'not_admin', email };
       return { ok: true, email };
     } catch {
       return fail('server_error');
