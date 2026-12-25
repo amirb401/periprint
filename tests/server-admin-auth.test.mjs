@@ -7,10 +7,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword, verifyPassword } from '../server/admin/password.js';
 import { newTotpSecret, totp, verifyTotp, otpauthUri } from '../server/admin/totp.js';
+import { openDb } from '../server/db.js';
+import { getAdmin } from '../server/repo/admin.js';
 
 const RFC_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
 const CLI = fileURLToPath(new URL('../server/cli.js', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const GOOD_PW = 'a-long-enough-pw-1';
+const USAGE_RE = /Usage: node server\/cli\.js create-admin <username>/;
+const CLI_TIMEOUT_MS = 30_000;
 
 test('totp matches the RFC 6238 vectors', () => {
   assert.equal(totp(RFC_SECRET, 59_000, 8), '94287082');
@@ -23,6 +28,22 @@ test('totp throws on an invalid secret', () => {
   assert.throws(() => totp('not*base32!', 0), TypeError);
 });
 
+test('totp rejects non-ASCII characters that uppercase into the alphabet', () => {
+  assert.throws(() => totp('\u0131\u0131\u0131\u0131', 0), TypeError);
+  assert.throws(() => totp('\u00df\u00df\u00df\u00df', 0), TypeError);
+  assert.equal(verifyTotp('\u0131\u0131\u0131\u0131', '123456', 0), false);
+});
+
+test('base32 rejects lengths RFC 4648 never produces', () => {
+  for (const s of ['A', 'AAA', 'AAAAAA', 'AAAAAAAAA']) assert.throws(() => totp(s, 0), TypeError, s);
+  assert.equal(verifyTotp('A', '123456', 0), false);
+  assert.equal(verifyTotp('AAAAAA', '123456', 0), false);
+  assert.doesNotThrow(() => totp('AA', 0));
+  assert.doesNotThrow(() => totp('AAAA', 0));
+  assert.doesNotThrow(() => totp('AAAAA', 0));
+  assert.doesNotThrow(() => totp('AAAAAAA', 0));
+});
+
 test('verifyTotp accepts +-1 step and rejects 2 steps away', () => {
   const t = 1_700_000_000_000;
   const code = totp(RFC_SECRET, t);
@@ -32,6 +53,11 @@ test('verifyTotp accepts +-1 step and rejects 2 steps away', () => {
   assert.equal(verifyTotp(RFC_SECRET, code, t + 60_000), false);
   assert.equal(verifyTotp(RFC_SECRET, code, t - 60_000), false);
   assert.equal(verifyTotp(RFC_SECRET, ` ${code} `, t), true);
+});
+
+test('verifyTotp still checks steps 0 and +1 when step -1 is before the epoch', () => {
+  assert.equal(verifyTotp(RFC_SECRET, totp(RFC_SECRET, 10_000), 10_000), true);
+  assert.equal(verifyTotp(RFC_SECRET, totp(RFC_SECRET, 40_000), 10_000), true);
 });
 
 test('verifyTotp rejects malformed input without throwing', () => {
@@ -91,44 +117,47 @@ test('verifyPassword returns false for malformed stored strings, never throws', 
   assert.equal(verifyPassword('pw-for-malformed-test', h), true);
 });
 
-function runCli(dataDir, password, args = ['create-admin', 'me']) {
-  return spawnSync(process.execPath, [CLI, ...args], {
-    cwd: ROOT, encoding: 'utf8',
-    env: { ...process.env, DATA_DIR: dataDir, ADMIN_PASSWORD: password },
-  });
+// Runs the CLI in a child process; a hang fails the test instead of stalling the suite.
+function spawnCli(args, { env = {}, cwd = ROOT, unset = [] } = {}) {
+  const childEnv = { ...process.env, ...env };
+  for (const k of unset) delete childEnv[k];
+  const r = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', env: childEnv, timeout: CLI_TIMEOUT_MS });
+  assert.equal(r.error, undefined, 'cli spawn error or timeout');
+  assert.equal(r.signal, null, 'cli killed by signal');
+  return r;
 }
+const runCli = (dataDir, password, args = ['create-admin', 'me']) =>
+  spawnCli(args, { env: { DATA_DIR: dataDir, ADMIN_PASSWORD: password } });
+const tmp = () => mkdtempSync(join(tmpdir(), 'pp-cli-'));
 
-test('cli create-admin creates once, then refuses', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pp-cli-'));
+test('cli create-admin creates once, stores the admin, then refuses', () => {
+  const dir = tmp();
   try {
-    const pw = 'a-long-enough-pw-1';
-    const r1 = runCli(dir, pw);
+    const r1 = runCli(dir, GOOD_PW);
     assert.equal(r1.status, 0, r1.stderr);
     assert.match(r1.stdout, /Admin me created\. Add this to your authenticator app \(shown once\):/);
-    assert.match(r1.stdout, /^otpauth:\/\/totp\/PeriPrint:me\?secret=[A-Z2-7]{32}&issuer=PeriPrint$/m);
-    assert.ok(!r1.stdout.includes(pw) && !r1.stderr.includes(pw));
-    const r2 = runCli(dir, pw);
+    const m = r1.stdout.match(/^otpauth:\/\/totp\/PeriPrint:me\?secret=([A-Z2-7]{32})&issuer=PeriPrint$/m);
+    assert.ok(m, 'otpauth URI printed');
+    assert.ok(!r1.stdout.includes(GOOD_PW) && !r1.stderr.includes(GOOD_PW));
+
+    const db = openDb(join(dir, 'periprint.db'));
+    try {
+      const row = getAdmin(db);
+      assert.equal(row.username, 'me');
+      assert.equal(verifyPassword(GOOD_PW, row.password_hash), true);
+      assert.equal(row.totp_secret, m[1]);
+    } finally {
+      db.close();
+    }
+
+    const r2 = runCli(dir, GOOD_PW);
     assert.equal(r2.status, 1);
     assert.match(r2.stderr, /An admin already exists\./);
+    assert.ok(!r2.stdout.includes('otpauth:'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-test('totp rejects non-ASCII characters that uppercase into the alphabet', () => {
-  assert.throws(() => totp('\u0131\u0131\u0131\u0131', 0), TypeError);
-  assert.throws(() => totp('\u00df\u00df\u00df\u00df', 0), TypeError);
-  assert.equal(verifyTotp('\u0131\u0131\u0131\u0131', '123456', 0), false);
-});
-
-test('verifyTotp still checks steps 0 and +1 when step -1 is before the epoch', () => {
-  const s = RFC_SECRET;
-  assert.equal(verifyTotp(s, totp(s, 10_000), 10_000), true);
-  assert.equal(verifyTotp(s, totp(s, 40_000), 10_000), true);
-});
-
-const USAGE_RE = /Usage: node server\/cli\.js create-admin <username>/;
-const GOOD_PW = 'a-long-enough-pw-1';
 
 test('cli failures exit 1 with the right message and never create the database', () => {
   const cases = [
@@ -139,7 +168,7 @@ test('cli failures exit 1 with the right message and never create the database',
     { name: 'no args', pw: GOOD_PW, args: [], re: USAGE_RE },
   ];
   for (const c of cases) {
-    const dir = mkdtempSync(join(tmpdir(), 'pp-cli-'));
+    const dir = tmp();
     try {
       const r = runCli(dir, c.pw, c.args);
       assert.equal(r.status, 1, c.name);
@@ -149,5 +178,28 @@ test('cli failures exit 1 with the right message and never create the database',
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('cli refuses when ADMIN_PASSWORD is unset', () => {
+  const dir = tmp();
+  try {
+    const r = spawnCli(['create-admin', 'me'], { env: { DATA_DIR: dir }, unset: ['ADMIN_PASSWORD'] });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ADMIN_PASSWORD must be at least 12 characters/);
+    assert.equal(existsSync(join(dir, 'periprint.db')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cli defaults DATA_DIR to ./data under the working directory', () => {
+  const cwd = tmp();
+  try {
+    const r = spawnCli(['create-admin', 'me'], { cwd, env: { ADMIN_PASSWORD: GOOD_PW }, unset: ['DATA_DIR'] });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(join(cwd, 'data', 'periprint.db')), true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });

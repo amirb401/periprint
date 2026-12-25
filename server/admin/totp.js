@@ -22,11 +22,12 @@ function base32Decode(s) {
   if (typeof s !== 'string') throw new TypeError('invalid base32 secret');
   const stripped = s.replace(/[ =]/g, '');
   if (!/^[A-Za-z2-7]+$/.test(stripped)) throw new TypeError('invalid base32 secret');
+  // RFC 4648 never yields a length of 1, 3 or 6 (mod 8).
+  if ([1, 3, 6].includes(stripped.length % 8)) throw new TypeError('invalid base32 secret');
   let bits = 0, value = 0;
   const out = [];
   for (const ch of stripped.toUpperCase()) {
     const idx = ALPHABET.indexOf(ch);
-    if (idx < 0) throw new TypeError('invalid base32 secret');
     value = ((value << 5) | idx) & 0xffffff;
     bits += 5;
     if (bits >= 8) {
