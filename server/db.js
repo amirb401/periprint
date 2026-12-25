@@ -62,13 +62,6 @@ const MIGRATIONS = [
     challenges INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE admin (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    username TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    totp_secret TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-  );
   CREATE TABLE admin_sessions (
     token_hash TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL,

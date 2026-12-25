@@ -1,12 +1,5 @@
-// The single admin account, its sessions, and the audit trail.
-
-export const getAdmin = (db) => db.prepare('SELECT * FROM admin WHERE id = 1').get() ?? null;
-
-// true when created, false when an admin already exists.
-export function createAdmin(db, { username, passwordHash, totpSecret, now }) {
-  return db.prepare(`INSERT INTO admin (id, username, password_hash, totp_secret, created_at)
-      VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`).run(username, passwordHash, totpSecret, now).changes === 1;
-}
+// Admin sessions and the audit trail. There is no admin account: the admin is whoever signs in
+// with Google as ADMIN_EMAIL (server/admin/google.js).
 
 export function createAdminSession(db, { tokenHash, expiresAt, ip, now }) {
   db.prepare('INSERT INTO admin_sessions (token_hash, expires_at, ip, created_at) VALUES (?, ?, ?, ?)')

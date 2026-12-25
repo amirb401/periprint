@@ -16,7 +16,7 @@ import {
 } from '../server/repo/events.js';
 import { readSettings, writeSettings } from '../server/repo/settings.js';
 import {
-  getAdmin, createAdmin, createAdminSession, getAdminSession, deleteAdminSession, addAudit, listAudit,
+  createAdminSession, getAdminSession, deleteAdminSession, addAudit, listAudit,
 } from '../server/repo/admin.js';
 
 const DAY = 86400000;
@@ -228,12 +228,16 @@ test('settings: raw stored keys, patch merges', () => {
   assert.deepEqual(readSettings(db), { pollMs: 1500, killSwitch: true });
 });
 
-test('admin: single admin, sessions, audit', () => {
+test('schema has no admin table (the admin signs in with Google); admin_sessions and audit stay', () => {
   const db = openDb();
-  assert.equal(getAdmin(db), null);
-  assert.equal(createAdmin(db, { username: 'root', passwordHash: 'h', totpSecret: 't', now: 1 }), true);
-  assert.equal(createAdmin(db, { username: 'two', passwordHash: 'h', totpSecret: 't', now: 2 }), false);
-  assert.equal(getAdmin(db).username, 'root');
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+  assert.ok(!tables.includes('admin'));
+  assert.ok(tables.includes('admin_sessions'));
+  assert.ok(tables.includes('audit'));
+});
+
+test('admin: sessions, audit', () => {
+  const db = openDb();
   createAdminSession(db, { tokenHash: 'th', expiresAt: 100, ip: '1.1.1.1', now: 1 });
   assert.equal(getAdminSession(db, 'th').expires_at, 100);
   deleteAdminSession(db, 'th');
@@ -273,14 +277,6 @@ test('tx() rollback undoes nested writes, and a fresh tx() works afterwards', ()
   assert.equal(queryEvents(db, {}).length, 0);
   const d = tx(db, () => addDevice(db, { userId: u, publicKey: 'k2', platform: 'p', now: 2 }));
   assert.equal(getDevice(db, d).public_key, 'k2');
-});
-
-test('createAdmin: constraint errors surface, second admin returns false', () => {
-  const db = openDb();
-  assert.throws(() => createAdmin(db, { username: 'a', passwordHash: null, totpSecret: 't', now: 1 }), /NOT NULL/);
-  assert.equal(getAdmin(db), null);
-  assert.equal(createAdmin(db, { username: 'a', passwordHash: 'h', totpSecret: 't', now: 1 }), true);
-  assert.equal(createAdmin(db, { username: 'b', passwordHash: 'h', totpSecret: 't', now: 2 }), false);
 });
 
 test('tx(): a caught failing nested tx leaves no partial writes; outer writes commit', () => {
