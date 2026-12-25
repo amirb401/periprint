@@ -16,7 +16,9 @@ const AUTH_FAIL_WINDOW_MS = 900_000;
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 
-// Close codes. 4401 always follows a `refused` message.
+// Close codes. 4401 always follows a `refused` message; 1011 follows `server_error` when
+// activate/auth failed unexpectedly (its nonce is spent, so the socket is useless).
+const CLOSE_SERVER_ERROR = 1011;
 const CLOSE_AUTH_TIMEOUT = 4002;
 const CLOSE_REPLACED = 4003;
 const CLOSE_REFUSED = 4401;
@@ -214,9 +216,12 @@ export function createSession({
     const user = getUser(db, userId); // the admin may have changed the Goo ID or the limits
     if (!user.goo_id) return out({ type: 'state', state: 'error', detail: NO_GOO_ID });
     if (!gooConfigured) return out({ type: 'state', state: 'error', detail: NOT_CONFIGURED });
+    const settings = getSettings();
+    // As for a peek, a pause refuses before the limits, so it costs no budget.
+    if (settings.killSwitch) return out({ type: 'state', state: 'error', detail: PAUSED });
     const source = coerceSource(m.source);
     const field = coerceField(source, m.field);
-    const lim = effectiveLimits(getSettings(), user.limits);
+    const lim = effectiveLimits(settings, user.limits);
     // A same-source re-arm replaces that watch in the hub, so it doesn't count.
     const others = new Set([...hub.watches(userId).map((w) => w.source), ...armsInFlight.keys()]);
     others.delete(source);
@@ -224,7 +229,7 @@ export function createSession({
     if (!limiter.hit(`arm:${userId}`, lim.armsPerHour, HOUR_MS)) return refuseLimit('armsPerHour', source, field);
     armsInFlight.set(source, (armsInFlight.get(source) ?? 0) + 1);
     try {
-      // The hub pushes every state, and refuses on the kill switch itself.
+      // The hub pushes every state, and refuses if the kill switch goes on meanwhile.
       const res = await hub.arm({ userId, deviceId, gooId: user.goo_id, source, field, maxArmMinutes: lim.maxArmMinutes });
       if (res.ok) logEvent({ type: 'arm', userId, deviceId, ip, source, field, detail: { watchId: res.watchId } });
     } finally {
@@ -246,7 +251,7 @@ export function createSession({
     const lim = effectiveLimits(settings, user.limits);
     if (!limiter.hit(`peek:${userId}`, lim.peeksPerMinute, MINUTE_MS)) return refuseLimit('peeksPerMinute', source, field);
     const r = await hub.peek({ gooId: user.goo_id, source, field });
-    out({ type: 'peekResult', value: r.value ?? null, error: r.error ?? null });
+    out({ type: 'peekResult', value: r.value ?? null, error: r.error || null });
     logEvent({
       type: 'peek', userId, deviceId, ip, source, field,
       value: r.value ?? null, detail: r.error ? { error: r.error } : null,
@@ -254,8 +259,8 @@ export function createSession({
   }
 
   function onDisarm(m) {
-    if (m.watchId !== undefined && typeof m.watchId !== 'string') return sendError('bad_message');
-    hub.disarm(userId, 'user', m.watchId); // no watchId: all the user's watches
+    if (m.watchId != null && typeof m.watchId !== 'string') return sendError('bad_message');
+    hub.disarm(userId, 'user', m.watchId ?? undefined); // absent or null: all the user's watches
   }
 
   function onAck(m) {
@@ -270,6 +275,7 @@ export function createSession({
   async function onMessage(text) {
     if (closed) return;
     let handled = null; // the handler's message type, for the error report
+    let authAttempt = false;
     try {
       if (text === PING) return out({ type: 'pong' });
       const msg = parse(text);
@@ -279,10 +285,16 @@ export function createSession({
       // Before auth, the socket stays open until the auth timeout: a client race isn't a refusal.
       if (!Object.hasOwn(handlers, msg.type)) return sendError(userId === null ? 'not_authenticated' : 'bad_message');
       handled = msg.type;
+      authAttempt = handlers === beforeAuth;
       await handlers[handled](msg);
     } catch (err) {
       try { sendError('server_error'); } catch { /* the socket is gone */ }
       console.error('session error:', handled, err?.message); // metadata only
+      // An activate/auth spent the nonce: close (the client reconnects). Others stay open.
+      // A failure after registry.claim is cleaned up by onClose, which checks the slot's owner.
+      if (authAttempt && !closed) {
+        try { shut(CLOSE_SERVER_ERROR); } catch { /* the socket is gone */ }
+      }
     }
   }
 

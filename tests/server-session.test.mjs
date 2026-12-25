@@ -417,7 +417,7 @@ test('storeValues off → fire event has value null', async () => {
   await g.advance(1000);
   assert.deepEqual(firedValues(a), ['paris']); // the phone still gets the value
   await a.msg({ type: 'peek' });
-  assert.deepEqual(a.sent.at(-1), { type: 'peekResult', value: 'paris', error: '' });
+  assert.deepEqual(a.sent.at(-1), { type: 'peekResult', value: 'paris', error: null });
   const [fire] = g.events('fire');
   assert.deepEqual([fire.user_id, fire.source, fire.field, fire.value], [a.userId, 'last', 'query', null]);
   assert.deepEqual(g.events('peek').map((r) => r.value), [null]);
@@ -605,8 +605,8 @@ test('peek: peeksPerMinute, and a peek during the kill switch gets the text and 
   await a.msg({ type: 'peek', source: 'nope', field: 5 }); // coerced: last / query
   await a.msg({ type: 'peek' });
   assert.deepEqual(a.sent.slice(-3), [
-    { type: 'peekResult', value: 'paris', error: '' },
-    { type: 'peekResult', value: 'paris texas', error: '' },
+    { type: 'peekResult', value: 'paris', error: null }, // Goo's empty error is sent as null
+    { type: 'peekResult', value: 'paris texas', error: null },
     { type: 'limit', which: 'peeksPerMinute' },
   ]);
   assert.equal(g.fetches.length, 2);
@@ -625,6 +625,32 @@ test('peek: peeksPerMinute, and a peek during the kill switch gets the text and 
   await a.msg({ type: 'peek' });
   assert.deepEqual(a.sent.at(-1), { type: 'peekResult', value: '', error: NOT_PRO });
   assert.deepEqual(shape(g.events('peek').at(-1)), { ...who, source: 'last', field: 'query', value: '', detail: { error: NOT_PRO } });
+  // "No last query" is no error: the value is empty and the error null
+  g.show('12', 'last', { error: 'No last query for 12' });
+  await a.msg({ type: 'peek' });
+  assert.deepEqual(a.sent.at(-1), { type: 'peekResult', value: '', error: null });
+  assert.deepEqual(shape(g.events('peek').at(-1)), { ...who, source: 'last', field: 'query', value: '', detail: null });
+});
+
+test('arm during the kill switch gets the pause text and uses no armsPerHour budget', async () => {
+  const g = setup({ settings: { armsPerHour: 1, killSwitch: true } });
+  const a = await g.activateNew();
+  await a.msg({ type: 'arm' });
+  assert.deepEqual(a.sent.at(-1), { type: 'state', state: 'error', detail: NO_GOO_ID }); // the Goo ID comes first
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  const n = a.sent.length;
+  await a.msg({ type: 'arm' });
+  await a.msg({ type: 'arm', source: 'autofill' });
+  assert.deepEqual(a.sent.slice(n), [1, 2].map(() => ({ type: 'state', state: 'error', detail: PAUSED })));
+  assert.equal(g.fetches.length, 0); // the hub never saw them
+  assert.equal(g.limiter.size(), 0);
+  assert.equal(g.events('limit_hit').length, 0);
+
+  assert.equal(updateSettings(g.db, { killSwitch: false }).ok, true);
+  await a.msg({ type: 'arm' }); // the hour's one arm is still there
+  assert.deepEqual(a.sent.slice(-2), [ARMING, armed('id1')]);
+  await a.msg({ type: 'arm' });
+  assert.deepEqual(a.sent.at(-1), { type: 'limit', which: 'armsPerHour' });
 });
 
 test('a peek still in flight when the socket closes sends nothing, and is still logged', async () => {
@@ -654,6 +680,13 @@ test('gooConfigured false refuses arm and peek before any limit or hub call', as
     { type: 'state', state: 'error', detail: NOT_CONFIGURED },
     { type: 'peekResult', value: null, error: NOT_CONFIGURED },
   ]);
+  assert.equal(updateSettings(g.db, { killSwitch: true }).ok, true); // checked after this one
+  await a.msg({ type: 'arm' });
+  await a.msg({ type: 'peek' });
+  assert.deepEqual(a.sent.slice(-2), [
+    { type: 'state', state: 'error', detail: NOT_CONFIGURED },
+    { type: 'peekResult', value: null, error: NOT_CONFIGURED },
+  ]);
   assert.equal(g.fetches.length, 0);
   assert.equal(g.limiter.size(), 0);
   assert.equal(g.events('limit_hit').length + g.events('arm').length + g.events('peek').length, 0);
@@ -678,7 +711,7 @@ test('bad JSON gets bad_message; auth-only messages before auth get not_authenti
     { type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(c.nonce) },
     { type: 'activate', code: 'X', publicKey: phone.key.publicKey, sig: 'x' },
     { type: 'nope' }, { type: '__proto__' },
-    { type: 'disarm', watchId: 5 }, { type: 'disarm', watchId: null },
+    { type: 'disarm', watchId: 5 }, { type: 'disarm', watchId: false },
     { type: 'ack', id: 7 }, { type: 'ack' },
   ];
   for (const m of wrong) await c.msg(m);
@@ -838,9 +871,17 @@ test('disarm and ack go to the hub', async () => {
   await a.msg({ type: 'arm' }); // id2
   await a.msg({ type: 'disarm' }); // all of them
   assert.deepEqual(a.sent.at(-1), { type: 'state', state: 'idle', detail: '', watchId: 'id2' });
-  assert.deepEqual(g.events('disarm').map((r) => JSON.parse(r.detail)), [{ why: 'user' }, { why: 'user' }]);
-
   await a.msg({ type: 'arm' }); // id3
+  await a.msg({ type: 'disarm', watchId: null }); // null is absent: all of them
+  assert.deepEqual(a.sent.at(-1), { type: 'state', state: 'idle', detail: '', watchId: 'id3' });
+  await a.msg({ type: 'arm' }); // id4
+  await a.msg({ type: 'disarm', watchId: 4 }); // any other non-string is refused
+  assert.deepEqual(a.sent.at(-1), BAD_MESSAGE);
+  assert.deepEqual(watchList(g, a.userId), [['last', 'query']]);
+  await a.msg({ type: 'disarm', watchId: 'id4' });
+  assert.deepEqual(g.events('disarm').map((r) => JSON.parse(r.detail)), [1, 2, 3, 4].map(() => ({ why: 'user' })));
+
+  await a.msg({ type: 'arm' }); // id5
   g.show('12', 'last', lastSearch('paris'));
   await g.advance(1000);
   const [fired] = a.sent.filter((m) => m.type === 'fired');
@@ -852,8 +893,7 @@ test('disarm and ack go to the hub', async () => {
   assert.deepEqual(welcomeOf(b).pending, []); // not delivered again after the ack
 });
 
-test('the nonce signs one attempt only and never comes from the client', async (t) => {
-  const logged = t.mock.method(console, 'error', () => {});
+test('the nonce signs one attempt only and never comes from the client', async () => {
   const g = setup();
   const phone = await g.activateNew();
   phone.session.onClose();
@@ -863,24 +903,98 @@ test('the nonce signs one attempt only and never comes from the client', async (
   await c.msg({ type: 'auth', deviceId: phone.deviceId, nonce: 'mine', sig: phone.key.sign('mine') });
   assert.deepEqual(c.sent.slice(1), [refused('bad_signature')]);
 
-  // the first attempt uses the nonce up, even when it fails unexpectedly
-  let broken = true;
-  const d = g.connect({
-    now: () => {
-      if (broken) throw new Error('clock broke');
-      return g.now();
-    },
-  });
-  const sig = phone.key.sign(d.nonce);
-  await d.msg({ type: 'auth', deviceId: phone.deviceId, sig });
-  assert.deepEqual(d.sent.at(-1), SERVER_ERROR);
-  assert.deepEqual(d.closes, []);
-  assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [['session error:', 'auth', 'clock broke']]);
-  broken = false;
-  await d.msg({ type: 'auth', deviceId: phone.deviceId, sig }); // the same, valid signature
-  assert.deepEqual(d.sent.at(-1), refused('bad_signature'));
-  assert.deepEqual(d.closes, [4401]);
-  assert.equal(g.events('auth_ok').length, 0);
+  // a signature over another connection's nonce doesn't replay
+  const d = g.connect();
+  const e = g.connect();
+  await e.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(d.nonce) });
+  assert.deepEqual(e.sent.slice(1), [refused('bad_signature')]);
+  // on its own connection it works, once
+  await d.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(d.nonce) });
+  assert.equal(d.sent.at(-1).type, 'welcome');
+  await d.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(d.nonce) });
+  assert.deepEqual(d.sent.at(-1), BAD_MESSAGE);
+  assert.equal(g.events('auth_ok').length, 1);
+});
+
+test('an unexpected error while handling activate/auth replies server_error and closes 1011', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const g = setup();
+  const phone = await g.activateNew();
+  // a real write failure: touchDevice's UPDATE now fails in SQLite
+  g.db.exec(`CREATE TRIGGER touch_fails BEFORE UPDATE OF last_seen_at ON devices
+    BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+
+  // auth: touchDevice fails before the slot is claimed
+  const c = await g.authAs(phone);
+  assert.deepEqual(c.sent.slice(1), [SERVER_ERROR]);
+  assert.deepEqual(c.closes, [1011]);
+  assert.equal(c.session.userId, null);
+  assert.equal(g.registry.get(phone.userId), phone.session); // the open session keeps its slot
+  assert.deepEqual(phone.closes, []);
+  await c.msg({ type: 'ping' }); // closed: nothing more is handled
+  assert.equal(c.sent.length, 2);
+  c.session.onClose();
+  assert.equal(g.registry.get(phone.userId), phone.session);
+
+  // activate: the same
+  const [code] = createCodes(g.db, { now: g.now() });
+  const key = makeKey();
+  const d = g.connect();
+  await d.msg({ type: 'activate', code, publicKey: key.publicKey, name: 'Bob', email: 'bob@x.io', sig: key.sign(d.nonce) });
+  assert.deepEqual(d.sent.slice(1), [SERVER_ERROR]);
+  assert.deepEqual(d.closes, [1011]);
+  d.session.onClose();
+  assert.deepEqual(g.registry.all().map((x) => x.session), [phone.session]);
+
+  // and a failure before the check (the session's clock)
+  const e = g.connect({ now: () => { throw new Error('clock broke'); } });
+  await e.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(e.nonce) });
+  assert.deepEqual(e.sent.slice(1), [SERVER_ERROR]);
+  assert.deepEqual(e.closes, [1011]);
+
+  assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [
+    ['session error:', 'auth', 'disk I/O error'],
+    ['session error:', 'activate', 'disk I/O error'],
+    ['session error:', 'auth', 'clock broke'],
+  ]);
+});
+
+test('an auth failing after it claimed the slot closes 1011; its onClose releases the slot only while it owns it', async (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const g = setup();
+  const phone = await g.activateNew();
+  await phone.msg({ type: 'setGooId', gooId: '12' });
+  await phone.msg({ type: 'arm' });
+  const brokenSettings = () => { throw new Error('database is locked'); };
+
+  // d replaces phone, then fails reading the settings for its welcome
+  const d = await g.authAs(phone, { getSettings: brokenSettings });
+  assert.deepEqual(d.sent.slice(1), [SERVER_ERROR]);
+  assert.deepEqual(d.closes, [1011]);
+  assert.deepEqual(phone.closes, [4003]);
+  assert.equal(g.registry.get(phone.userId), d.session);
+
+  // a newer session takes over before d's close arrives: d's onClose leaves it alone
+  const e = await g.authAs(phone);
+  assert.equal(welcomeOf(e).watches.length, 1);
+  assert.deepEqual(d.closes, [1011]); // already closed: replaced() did nothing
+  d.session.onClose();
+  assert.equal(g.registry.get(phone.userId), e.session);
+  await g.advance(61_000); // the hub is still attached to e: no grace disarm
+  assert.equal(g.hub.count(phone.userId), 1);
+
+  // f fails the same way and still owns the slot when its close arrives: released, hub detached
+  const f = await g.authAs(phone, { getSettings: brokenSettings });
+  assert.deepEqual(f.closes, [1011]);
+  assert.deepEqual(e.closes, [4003]);
+  f.session.onClose();
+  assert.equal(g.registry.get(phone.userId), null);
+  await g.advance(60_000); // detached: the grace runs out
+  assert.deepEqual(g.events('disarm').map((r) => JSON.parse(r.detail)), [{ why: 'grace' }]);
+  assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [
+    ['session error:', 'auth', 'database is locked'],
+    ['session error:', 'auth', 'database is locked'],
+  ]);
 });
 
 test('an unexpected error replies server_error and keeps the socket open; onMessage never rejects', async (t) => {
