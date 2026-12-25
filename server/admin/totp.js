@@ -20,11 +20,11 @@ function base32Encode(buf) {
 
 function base32Decode(s) {
   if (typeof s !== 'string') throw new TypeError('invalid base32 secret');
-  const clean = s.replace(/[ =]/g, '').toUpperCase();
-  if (clean.length === 0) throw new TypeError('invalid base32 secret');
+  const stripped = s.replace(/[ =]/g, '');
+  if (!/^[A-Za-z2-7]+$/.test(stripped)) throw new TypeError('invalid base32 secret');
   let bits = 0, value = 0;
   const out = [];
-  for (const ch of clean) {
+  for (const ch of stripped.toUpperCase()) {
     const idx = ALPHABET.indexOf(ch);
     if (idx < 0) throw new TypeError('invalid base32 secret');
     value = ((value << 5) | idx) & 0xffffff;
@@ -57,6 +57,7 @@ export function verifyTotp(secretB32, code, timeMs) {
     const given = Buffer.from(c);
     let ok = false;
     for (const step of [-1, 0, 1]) {
+      if (timeMs + step * STEP_MS < 0) continue; // before the epoch: cannot match
       const want = Buffer.from(totp(secretB32, timeMs + step * STEP_MS));
       if (timingSafeEqual(given, want)) ok = true;
     }

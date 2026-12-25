@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,20 +115,39 @@ test('cli create-admin creates once, then refuses', () => {
   }
 });
 
-test('cli refuses a short password, bad username and bad usage', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pp-cli-'));
-  try {
-    const short = runCli(dir, 'x'.repeat(11));
-    assert.equal(short.status, 1);
-    assert.match(short.stderr, /ADMIN_PASSWORD must be at least 12 characters/);
-    assert.ok(!short.stderr.includes('x'.repeat(11)));
-    assert.equal(runCli(dir, 'a-long-enough-pw-1', ['create-admin', 'bad name!']).status, 1);
-    const noUser = runCli(dir, 'a-long-enough-pw-1', ['create-admin']);
-    assert.equal(noUser.status, 1);
-    assert.match(noUser.stderr, /[Uu]sage/);
-    assert.equal(runCli(dir, 'a-long-enough-pw-1', ['nope']).status, 1);
-    assert.equal(runCli(dir, 'a-long-enough-pw-1', []).status, 1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test('totp rejects non-ASCII characters that uppercase into the alphabet', () => {
+  assert.throws(() => totp('\u0131\u0131\u0131\u0131', 0), TypeError);
+  assert.throws(() => totp('\u00df\u00df\u00df\u00df', 0), TypeError);
+  assert.equal(verifyTotp('\u0131\u0131\u0131\u0131', '123456', 0), false);
+});
+
+test('verifyTotp still checks steps 0 and +1 when step -1 is before the epoch', () => {
+  const s = RFC_SECRET;
+  assert.equal(verifyTotp(s, totp(s, 10_000), 10_000), true);
+  assert.equal(verifyTotp(s, totp(s, 40_000), 10_000), true);
+});
+
+const USAGE_RE = /Usage: node server\/cli\.js create-admin <username>/;
+const GOOD_PW = 'a-long-enough-pw-1';
+
+test('cli failures exit 1 with the right message and never create the database', () => {
+  const cases = [
+    { name: 'short password', pw: 'x'.repeat(11), args: ['create-admin', 'me'], re: /ADMIN_PASSWORD must be at least 12 characters/ },
+    { name: 'bad username', pw: GOOD_PW, args: ['create-admin', 'bad name!'], re: /Username must be/ },
+    { name: 'missing username', pw: GOOD_PW, args: ['create-admin'], re: USAGE_RE },
+    { name: 'unknown command', pw: GOOD_PW, args: ['nope'], re: USAGE_RE },
+    { name: 'no args', pw: GOOD_PW, args: [], re: USAGE_RE },
+  ];
+  for (const c of cases) {
+    const dir = mkdtempSync(join(tmpdir(), 'pp-cli-'));
+    try {
+      const r = runCli(dir, c.pw, c.args);
+      assert.equal(r.status, 1, c.name);
+      assert.match(r.stderr, c.re, c.name);
+      assert.ok(!r.stderr.includes(c.pw) && !r.stdout.includes(c.pw), c.name + ' echoed password');
+      assert.equal(existsSync(join(dir, 'periprint.db')), false, c.name + ' created db');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
