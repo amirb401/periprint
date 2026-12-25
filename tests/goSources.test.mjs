@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GO_PATHS, GO_SOURCES, fieldsFor, defaultFieldFor, readGo } from '../src/integrations/goSources.js';
+import { GO_PATHS, GO_SOURCES, fieldsFor, defaultFieldFor, readGo, sourceKey, fieldKey } from '../src/integrations/goSources.js';
+
+test('sourceKey and fieldKey: an unknown source is last, a field the source lacks is its default', () => {
+  assert.equal(sourceKey('autofill'), 'autofill');
+  assert.equal(sourceKey('last-deleted-bd'), 'last-deleted-bd');
+  for (const bad of ['nope', 'constructor', '__proto__', '', undefined, null, 5, ['autofill']]) {
+    assert.equal(sourceKey(bad), 'last', String(bad));
+  }
+  assert.equal(fieldKey('autofill', 'Email'), 'Email');
+  assert.equal(fieldKey('autofill', 'query'), 'Name'); // not one of autofill's fields
+  assert.equal(fieldKey('last-bd', 'bd'), 'bd');
+  for (const bad of [undefined, null, 7, '', 'Query']) assert.equal(fieldKey('last', bad), 'query', String(bad));
+});
 
 test('readGo: empty state, PRO error, values', () => {
   assert.deepEqual(readGo('last', { error: 'No last query for 12' }), { sig: '', value: '', error: '', fatal: false });

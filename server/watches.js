@@ -4,7 +4,7 @@
 // time. Baseline, settle rules and texts are the PWA GoWatcher's.
 // Pure module: the Goo fetcher, settings, event log, clock, timers and ids are injected.
 import { randomUUID } from 'node:crypto';
-import { GO_SOURCES, sourceFor, validField, defaultFieldFor, readGo } from '../src/integrations/goSources.js';
+import { sourceFor, sourceKey, fieldKey, readGo } from '../src/integrations/goSources.js';
 import { DEFAULTS } from './settings.js';
 
 const BASELINE_TRIES = 3; // baseline fetches while the answer is a non-fatal error
@@ -22,9 +22,6 @@ const DISARM_TEXT = {
   suspended: 'Not armed: your PeriPrint account is paused.',
 };
 
-const coerceSource = (s) => (typeof s === 'string' && Object.hasOwn(GO_SOURCES, s) ? s : 'last');
-const coerceField = (source, f) => (validField(source, f) ? f : defaultFieldFor(source));
-
 export function createWatchHub({
   goo, getSettings, logEvent,
   now = Date.now,
@@ -37,7 +34,7 @@ export function createWatchHub({
   const delivers = new Map(); // userId -> deliver(msg), while the phone is connected
   const graceTimers = new Map(); // userId -> timer, while watches wait for the phone to come back
   const held = new Map(); // userId -> Map(firedId -> { item, timer }), until ack or expiry
-  const arming = new Map(); // `${userId}|${source}` -> { userId, gen } of the arm whose baseline is in flight
+  const arming = new Map(); // `${userId}|${source}` -> { userId, source, gen } of the arm whose baseline is in flight
   let armGen = 0;
   let killed = false;
   let lastSettings = DEFAULTS;
@@ -229,8 +226,8 @@ export function createWatchHub({
   }
 
   async function arm({ userId, deviceId, gooId, source, field, maxArmMinutes }) {
-    const src = coerceSource(source);
-    const fld = coerceField(src, field);
+    const src = sourceKey(source);
+    const fld = fieldKey(src, field);
     if (paused()) return refuse(userId, PAUSED, false);
     // A re-arm replaces the user's watch on this source now, silently (no push, no disarm
     // event), like GoWatcher.arm: the old watch can't fire during the new baseline, and a
@@ -240,42 +237,47 @@ export function createWatchHub({
     push(userId, { type: 'state', state: 'arming', detail: ARMING });
 
     // A disarm of all the user's watches, a newer arm on this source or the kill switch
-    // removes or replaces this entry, which cancels the arm.
+    // removes or replaces this entry, which cancels the arm. While it's here, arming() lists it.
     const key = `${userId}|${src}`;
     const gen = ++armGen;
-    arming.set(key, { userId, gen });
+    arming.set(key, { userId, source: src, gen });
     const current = () => arming.get(key)?.gen === gen;
 
-    // Baseline from a fresh fetch, retried on any non-fatal error (a network one, or one
-    // readGo doesn't recognise) so a flaky moment doesn't turn an old search into a "new"
-    // one. "No last …" is not an error: it arms on an empty baseline.
-    let base;
-    for (let i = 0; i < BASELINE_TRIES && current(); i++) {
-      base = readGo(src, await fetchJson(src, gooId), fld);
-      if (!base.error || base.fatal) break;
-    }
-    if (!current()) return { ok: false, error: 'Disarmed', fatal: false }; // superseded: say nothing more
-    arming.delete(key);
-    if (paused()) return refuse(userId, PAUSED, false); // switched on while the baseline was in flight
-    if (base.error) {
-      log({ userId, deviceId, source: src, field: fld }, 'goo_error', { detail: { error: base.error } });
-      return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
-    }
+    try {
+      // Baseline from a fresh fetch, retried on any non-fatal error (a network one, or one
+      // readGo doesn't recognise) so a flaky moment doesn't turn an old search into a "new"
+      // one. "No last …" is not an error: it arms on an empty baseline.
+      let base;
+      for (let i = 0; i < BASELINE_TRIES && current(); i++) {
+        base = readGo(src, await fetchJson(src, gooId), fld);
+        if (!base.error || base.fatal) break;
+      }
+      if (!current()) return { ok: false, error: 'Disarmed', fatal: false }; // superseded: say nothing more
+      arming.delete(key);
+      if (paused()) return refuse(userId, PAUSED, false); // switched on while the baseline was in flight
+      if (base.error) {
+        log({ userId, deviceId, source: src, field: fld }, 'goo_error', { detail: { error: base.error } });
+        return base.fatal ? refuse(userId, base.error, true) : refuse(userId, `${base.error}. Not armed.`, false);
+      }
 
-    const w = { watchId: newId(), userId, deviceId, gooId, source: src, field: fld, armedAt: now(), baseline: base.sig, settle: null };
-    w.maxTimer = setTimer(() => disarm(userId, 'max_time', w.watchId), maxArmMinutes * 60_000);
-    watchById.set(w.watchId, w);
-    join(w);
-    push(userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
-    startGrace(userId); // the phone may have dropped while the baseline was in flight
-    return { ok: true, watchId: w.watchId };
+      const w = { watchId: newId(), userId, deviceId, gooId, source: src, field: fld, armedAt: now(), baseline: base.sig, settle: null };
+      w.maxTimer = setTimer(() => disarm(userId, 'max_time', w.watchId), maxArmMinutes * 60_000);
+      watchById.set(w.watchId, w);
+      join(w);
+      push(userId, { type: 'state', state: 'armed', detail: WAITING, watchId: w.watchId });
+      startGrace(userId); // the phone may have dropped while the baseline was in flight
+      return { ok: true, watchId: w.watchId };
+    } finally {
+      // An unexpected throw mid-baseline still ends this arm's entry, unless a newer arm owns it.
+      if (current()) arming.delete(key);
+    }
   }
 
   async function peek({ gooId, source, field }) {
-    const src = coerceSource(source);
+    const src = sourceKey(source);
     const p = pollers.get(`${gooId}|${src}`);
     const json = p?.last && now() - p.last.at < PEEK_FRESH_MS ? p.last.json : await fetchJson(src, gooId);
-    const { value, error } = readGo(src, json, coerceField(src, field));
+    const { value, error } = readGo(src, json, fieldKey(src, field));
     return { value, error };
   }
 
@@ -315,6 +317,8 @@ export function createWatchHub({
     ack,
     pending: (userId) => [...(held.get(userId)?.values() ?? [])].map(({ item }) => ({ ...item })),
     watches: (userId) => userWatches(userId).map(({ watchId, source, field, armedAt }) => ({ watchId, source, field, armedAt })),
+    // The sources of the user's arms still reading their baseline (one entry per source).
+    arming: (userId) => [...arming.values()].filter((a) => a.userId === userId).map((a) => a.source),
     count: (userId) => userWatches(userId).length,
     peek,
     live: () => [...watchById.values()].map((w) => ({

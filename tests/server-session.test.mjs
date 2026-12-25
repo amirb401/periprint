@@ -7,15 +7,18 @@ import { createLimiter } from '../server/limits.js';
 import { DEFAULTS, getSettings, updateSettings } from '../server/settings.js';
 import { createEventLog } from '../server/events.js';
 import { createRegistry, createSession } from '../server/session.js';
-import { getUser, updateUser, adminSetGooId } from '../server/repo/users.js';
+import { createUser, getUser, updateUser, adminSetGooId } from '../server/repo/users.js';
 import { createCodes, getCode } from '../server/repo/codes.js';
 import { getDevice } from '../server/repo/devices.js';
 import { queryEvents } from '../server/repo/events.js';
 
 const AUTH_FAIL_WINDOW = 900_000;
+const LOG_THROTTLE = 900_000; // one limit_hit / goo_id_taken row per user (and limit) per 15 minutes
 const NOT_AUTHENTICATED = { type: 'error', reason: 'not_authenticated' };
 const BAD_MESSAGE = { type: 'error', reason: 'bad_message' };
 const SERVER_ERROR = { type: 'error', reason: 'server_error' };
+const RATE_LIMITED = { type: 'error', reason: 'rate_limited' };
+const PONG = { type: 'pong' };
 const NO_GOO_ID = 'Set your Goo ID first';
 const NOT_CONFIGURED = "Goo isn't configured on the server";
 const PAUSED = 'Goo is paused by PeriPrint right now';
@@ -266,10 +269,14 @@ test('auth timeout closes 4002', async () => {
   await c.msg({ type: 'ping' }); // closed: nothing is handled any more
   assert.equal(c.sent.length, 1);
   c.session.onClose();
-  // an authenticated session is not timed out
+  // an authenticated session is not timed out; one refused not_authenticated still is
   const a = await g.activateNew();
+  const d = g.connect();
+  await d.msg({ type: 'arm' });
+  assert.deepEqual(d.sent.slice(1), [NOT_AUTHENTICATED]);
   await g.advance(10_000);
   assert.deepEqual(a.closes, []);
+  assert.deepEqual(d.closes, [4002]);
 });
 
 test("setGooId: ok, then locked; '  12 ' trimmed; another user's id → taken + goo_id_taken event", async () => {
@@ -457,6 +464,14 @@ test('per-IP guard: 20 failures, then the 21st attempt is refused too_many_attem
   assert.equal(c.session.userId, null);
   assert.equal(g.events('auth_fail').length, 20); // no new auth_fail rows
   assert.equal(g.events('auth_ok').length, 0);
+  // an unknown device or a bad signature: refused the same, unchecked, with no auth_fail row
+  for (const m of [{ deviceId: 424242, sig: 'AAAA' }, { deviceId: phone.deviceId, sig: 'AAAA' }]) {
+    const d = g.connect({ ip: '6.6.6.6' });
+    await d.msg({ type: 'auth', ...m });
+    assert.deepEqual(d.sent.slice(1), [refused('too_many_attempts')]);
+    assert.deepEqual(d.closes, [4401]);
+  }
+  assert.equal(g.events('auth_fail').length, 20);
 
   // activation too: a spent code writes no code_reuse row, a fresh one isn't spent
   const key = makeKey();
@@ -507,6 +522,59 @@ test('per-IP guard: one limit_hit per window; another IP unaffected; checked aga
     assert.deepEqual(c.sent.slice(1), [refused('too_many_attempts')]);
   }
   assert.equal(g.events('limit_hit').length, 2); // one more for the new window
+});
+
+test('per-IP guard: 20 failed activations, then too_many_attempts; the code it carried stays unspent', async () => {
+  const g = setup();
+  const key = makeKey();
+  const tryActivate = async (code, ip) => {
+    const c = g.connect({ ip });
+    await c.msg({ type: 'activate', code, publicKey: key.publicKey, name: 'Eve', email: 'eve@x.io', sig: key.sign(c.nonce) });
+    return c;
+  };
+  for (let i = 0; i < 20; i++) {
+    const c = await tryActivate('0000-0000-0000', '6.6.6.6'); // 0 is not in the code alphabet
+    assert.deepEqual(c.sent.slice(1), [refused('bad_code')]);
+    assert.deepEqual(c.closes, [4401]);
+  }
+  assert.equal(g.limiter.count('authfail:6.6.6.6', AUTH_FAIL_WINDOW), 20);
+  const [fresh] = createCodes(g.db, { now: g.now() });
+  const c = await tryActivate(fresh, '6.6.6.6');
+  assert.deepEqual(c.sent.slice(1), [refused('too_many_attempts')]);
+  assert.deepEqual(c.closes, [4401]);
+  assert.equal(getCode(g.db, fresh).used_at, null);
+  // another IP activates with it
+  const d = await tryActivate(fresh, '7.7.7.7');
+  assert.equal(d.sent.at(-1).type, 'welcome');
+});
+
+test('activating with a code for a suspended user: refused with the reason, close 4401; the device stays for later', async (t) => {
+  const g = setup();
+  const attach = t.mock.method(g.hub, 'attach');
+  const userId = createUser(g.db, { name: 'Sue', email: 'sue@x.io', now: g.now() });
+  updateUser(g.db, userId, { status: 'suspended', statusReason: 'Unpaid' });
+  const [code] = createCodes(g.db, { userId, now: g.now() });
+  const key = makeKey();
+  const c = g.connect({ ip: '5.5.5.5' });
+  await c.msg({ type: 'activate', code, publicKey: key.publicKey, platform: 'iOS', sig: key.sign(c.nonce) });
+  assert.deepEqual(c.sent.slice(1), [refused('suspended', 'Unpaid')]);
+  assert.deepEqual(c.closes, [4401]);
+  assert.equal(c.session.userId, null); // never authenticated
+  assert.equal(c.session.deviceId, null);
+  assert.equal(g.registry.get(userId), null);
+  assert.equal(attach.mock.callCount(), 0);
+  assert.equal(g.limiter.count('authfail:5.5.5.5', AUTH_FAIL_WINDOW), 1); // a refusal counts against the IP
+  await c.msg({ type: 'ping' }); // nothing is handled after the refusal
+  assert.equal(c.sent.length, 2);
+
+  // the code is spent and the device kept: once the user is active again, that phone signs in
+  assert.notEqual(getCode(g.db, code).used_at, null);
+  const { id: deviceId } = g.db.prepare('SELECT id FROM devices WHERE user_id = ? AND revoked_at IS NULL').get(userId);
+  updateUser(g.db, userId, { status: 'active', statusReason: null });
+  const d = await g.authAs({ deviceId, key });
+  assert.equal(d.sent[1].type, 'welcome');
+  assert.equal(d.session.userId, userId);
+  assert.equal(attach.mock.callCount(), 1);
 });
 
 test('welcome: limits with a per-user override, killSwitch, watches and pending', async () => {
@@ -588,6 +656,39 @@ test('a superseded same-source arm leaves its source counted while the newer arm
   newer.resolve({ error: 'No last query for 12' });
   await second;
   assert.deepEqual(watchList(g, a.userId), [['last', 'first-word']]);
+});
+
+test('maxWatches counts the hub’s arms in flight, even one a replaced session started', async () => {
+  const g = setup();
+  const s1 = await g.activateNew();
+  await s1.msg({ type: 'setGooId', gooId: '12' });
+  const baseline = g.hold();
+  const arming = s1.msg({ type: 'arm', source: 'last' });
+  const s2 = await g.authAs(s1);
+  assert.deepEqual(s1.closes, [4003]);
+  const n = s2.sent.length;
+  await s2.msg({ type: 'arm', source: 'autofill' }); // s1's arm on 'last' is still in flight
+  assert.deepEqual(s2.sent.slice(n), [{ type: 'limit', which: 'maxWatches' }]);
+  baseline.resolve(lastSearch('old search'));
+  await arming;
+  assert.deepEqual(watchList(g, s1.userId), [['last', 'query']]);
+  assert.deepEqual(s2.sent.at(-1), armed('id1')); // the hub's push reaches the session that took over
+});
+
+test('a disarm of all frees a cancelled arm’s source at once: an arm on another source goes ahead', async () => {
+  const g = setup();
+  const a = await g.activateNew();
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  const baseline = g.hold();
+  const cancelled = a.msg({ type: 'arm', source: 'last' });
+  await a.msg({ type: 'disarm' });
+  assert.deepEqual(a.sent.at(-1), { type: 'state', state: 'idle', detail: '' }); // the cancelled arm, told once
+  await a.msg({ type: 'arm', source: 'autofill' }); // before the cancelled arm's baseline has come back
+  assert.deepEqual(a.sent.slice(-2), [ARMING, armed('id1')]);
+  assert.equal(g.events('limit_hit').length, 0);
+  baseline.resolve(lastSearch('old search'));
+  await cancelled;
+  assert.deepEqual(watchList(g, a.userId), [['autofill', 'Name']]);
 });
 
 test('peek: peeksPerMinute, and a peek during the kill switch gets the text and consumes no budget', async () => {
@@ -777,6 +878,179 @@ test('kick sends refused and closes 4401; pushAccount sends updated fields', asy
   assert.deepEqual(c.closes, [4401]);
 });
 
+// --- logging throttles and the message cap (R61) ---
+
+test('limit_hit: one row per user and limit per 15 minutes; every refusal still gets its limit message', async () => {
+  const g = setup({ settings: { armsPerHour: 1 } });
+  const a = await g.activateNew();
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  await a.msg({ type: 'arm' }); // the hour's one arm
+  await a.msg({ type: 'arm', source: 'autofill' }); // maxWatches: throttled on its own
+  const n = a.sent.length;
+  for (let i = 0; i < 3; i++) await a.msg({ type: 'arm' });
+  assert.deepEqual(a.sent.slice(n), [1, 2, 3].map(() => ({ type: 'limit', which: 'armsPerHour' })));
+  const whiches = () => g.events('limit_hit').map((r) => JSON.parse(r.detail).which);
+  assert.deepEqual(whiches(), ['maxWatches', 'armsPerHour']);
+
+  await a.msg({ type: 'disarm' });
+  await g.advance(LOG_THROTTLE - 1);
+  await a.msg({ type: 'arm' });
+  assert.deepEqual(a.sent.at(-1), { type: 'limit', which: 'armsPerHour' });
+  assert.deepEqual(whiches(), ['maxWatches', 'armsPerHour']);
+  await g.advance(1); // 15 minutes after the first row
+  await a.msg({ type: 'arm' });
+  await a.msg({ type: 'arm' });
+  assert.deepEqual(a.sent.slice(-2), [1, 2].map(() => ({ type: 'limit', which: 'armsPerHour' })));
+  assert.deepEqual(whiches(), ['maxWatches', 'armsPerHour', 'armsPerHour']);
+
+  // another user has their own throttle
+  const b = await g.activateNew({ name: 'Bob', email: 'bob@x.io' });
+  await b.msg({ type: 'setGooId', gooId: '13' });
+  await b.msg({ type: 'arm' });
+  await b.msg({ type: 'arm' });
+  assert.deepEqual(b.sent.at(-1), { type: 'limit', which: 'armsPerHour' });
+  assert.deepEqual(g.events('limit_hit').map((r) => r.user_id), [a.userId, a.userId, a.userId, b.userId]);
+});
+
+test('peeksPerMinute: every refusal gets its limit message, one limit_hit per 15 minutes', async () => {
+  const g = setup({ settings: { peeksPerMinute: 1 } });
+  const a = await g.activateNew();
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  await a.msg({ type: 'peek' });
+  const n = a.sent.length;
+  for (let i = 0; i < 3; i++) await a.msg({ type: 'peek' });
+  assert.deepEqual(a.sent.slice(n), [1, 2, 3].map(() => ({ type: 'limit', which: 'peeksPerMinute' })));
+  assert.equal(g.events('limit_hit').length, 1);
+  await g.advance(60_000); // the peek window has slid, the log throttle hasn't
+  await a.msg({ type: 'peek' });
+  await a.msg({ type: 'peek' });
+  assert.deepEqual(a.sent.slice(-2).map((m) => m.type), ['peekResult', 'limit']);
+  assert.equal(g.events('limit_hit').length, 1);
+  await g.advance(LOG_THROTTLE - 60_000); // 15 minutes after the first row
+  await a.msg({ type: 'peek' });
+  await a.msg({ type: 'peek' });
+  assert.deepEqual(a.sent.slice(-2).map((m) => m.type), ['peekResult', 'limit']);
+  assert.equal(g.events('limit_hit').length, 2);
+});
+
+test('goo_id_taken: one row per user per 15 minutes; every attempt gets its reply', async () => {
+  const g = setup();
+  const a = await g.activateNew();
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  const b = await g.activateNew({ name: 'Bob', email: 'bob@x.io' });
+  const TAKEN = { type: 'gooIdResult', ok: false, reason: 'taken' };
+  const n = b.sent.length;
+  for (const gooId of ['12', ' 12', '12 ']) await b.msg({ type: 'setGooId', gooId });
+  assert.deepEqual(b.sent.slice(n), [TAKEN, TAKEN, TAKEN]);
+  assert.equal(g.events('goo_id_taken').length, 1);
+  await g.advance(LOG_THROTTLE - 1);
+  await b.msg({ type: 'setGooId', gooId: '12' });
+  assert.equal(g.events('goo_id_taken').length, 1);
+  await g.advance(1);
+  await b.msg({ type: 'setGooId', gooId: '12' });
+  assert.deepEqual(b.sent.slice(-2), [TAKEN, TAKEN]);
+  assert.deepEqual(g.events('goo_id_taken').map((r) => shape(r).detail), [1, 2].map(() => ({ gooId: '12', otherUserId: a.userId })));
+  // another user has their own throttle
+  const c = await g.activateNew({ name: 'Cy', email: 'cy@x.io' });
+  await c.msg({ type: 'setGooId', gooId: '12' });
+  assert.deepEqual(c.sent.at(-1), TAKEN);
+  assert.deepEqual(g.events('goo_id_taken').map((r) => r.user_id), [b.userId, b.userId, c.userId]);
+});
+
+test('message cap: the 61st message within 60 s gets rate_limited and close 1008, and nothing after is handled', async () => {
+  const g = setup();
+  const a = await g.activateNew(); // its activate is the first message
+  for (let i = 0; i < 59; i++) await a.msg({ type: 'ping' });
+  assert.deepEqual(a.sent.slice(-59), Array(59).fill(PONG));
+  await g.advance(59_999);
+  await a.msg({ type: 'ping' });
+  assert.deepEqual(a.sent.at(-1), RATE_LIMITED);
+  assert.deepEqual(a.closes, [1008]);
+  const n = a.sent.length;
+  await a.msg({ type: 'ping' });
+  await a.msg({ type: 'setGooId', gooId: '12' });
+  assert.equal(a.sent.length, n);
+  assert.equal(getUser(g.db, a.userId).goo_id, null);
+  assert.deepEqual(g.events('limit_hit').map(shape), [
+    { userId: a.userId, deviceId: a.deviceId, ip: '1.2.3.4', source: null, field: null, value: null, detail: { which: 'messages' } },
+  ]);
+  a.session.onClose();
+  assert.equal(g.registry.get(a.userId), null);
+
+  // the same user floods again on a new connection within 15 minutes: closed, no new row
+  const b = await g.authAs(a, { ip: '5.6.7.8' });
+  for (let i = 0; i < 60; i++) await b.msg('{"type":"ping"}');
+  assert.deepEqual(b.sent.at(-1), RATE_LIMITED);
+  assert.deepEqual(b.closes, [1008]);
+  assert.equal(g.events('limit_hit').length, 1);
+  b.session.onClose();
+  // 15 minutes after the first row, it is logged again
+  await g.advance(LOG_THROTTLE);
+  const c = await g.authAs(a);
+  for (let i = 0; i < 60; i++) await c.msg('{"type":"ping"}');
+  assert.deepEqual(c.closes, [1008]);
+  assert.deepEqual(g.events('limit_hit').map((r) => [r.user_id, r.ip]), [[a.userId, '1.2.3.4'], [a.userId, '1.2.3.4']]);
+});
+
+test('message cap: a sliding window; messages spread over more than 60 s are never capped', async () => {
+  const g = setup();
+  const a = await g.activateNew();
+  for (let i = 0; i < 59; i++) await a.msg({ type: 'ping' }); // 60 in the first instant
+  await g.advance(60_000); // all of them have slid out
+  for (let i = 0; i < 60; i++) await a.msg({ type: 'ping' });
+  assert.deepEqual(a.sent.slice(-60), Array(60).fill(PONG));
+  assert.deepEqual(a.closes, []);
+  await a.msg({ type: 'ping' }); // the 61st within this minute
+  assert.deepEqual(a.closes, [1008]);
+
+  // one a second for two minutes: never more than 60 in any 60 s
+  const b = await g.activateNew({ name: 'Bob', email: 'bob@x.io' });
+  for (let i = 0; i < 120; i++) {
+    await g.advance(1000);
+    await b.msg({ type: 'ping' });
+  }
+  assert.deepEqual(b.sent.slice(2), Array(120).fill(PONG));
+  assert.deepEqual(b.closes, []);
+});
+
+test('message cap before auth: every frame counts, before any handler; one limit_hit per IP per 15 minutes', async () => {
+  const g = setup();
+  const flood = async (ip) => {
+    const c = g.connect({ ip });
+    for (let i = 0; i < 61; i++) await c.msg('not json');
+    assert.deepEqual(c.sent.slice(1), [...Array(60).fill(BAD_MESSAGE), RATE_LIMITED]);
+    assert.deepEqual(c.closes, [1008]);
+    await c.msg({ type: 'auth', deviceId: 1, sig: 'AAAA' }); // nothing is handled after
+    assert.equal(c.sent.length, 62);
+    return c;
+  };
+  const first = await flood('6.6.6.6');
+  assert.deepEqual(g.events('limit_hit').map(shape), [
+    { userId: null, deviceId: null, ip: '6.6.6.6', source: null, field: null, value: null, detail: { which: 'messages' } },
+  ]);
+  await flood('6.6.6.6'); // the same IP within 15 minutes: no new row
+  assert.equal(g.events('limit_hit').length, 1);
+  await flood(null); // without an IP: its own key
+  assert.deepEqual(g.events('limit_hit').map((r) => r.ip), ['6.6.6.6', null]);
+  assert.equal(g.limiter.count('limit-logged:ip:unknown:messages', LOG_THROTTLE), 1);
+  assert.equal(g.limiter.count('authfail:6.6.6.6', AUTH_FAIL_WINDOW), 0); // the cap is not a failed auth
+  assert.equal(g.events('auth_fail').length, 0);
+
+  // a valid auth as the 61st frame is never checked
+  const phone = await g.activateNew({ ip: '9.9.9.9' });
+  phone.session.onClose();
+  const d = g.connect({ ip: '8.8.8.8' });
+  for (let i = 0; i < 60; i++) await d.msg('{"type":"ping"}');
+  await d.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(d.nonce) });
+  assert.deepEqual(d.sent.at(-1), RATE_LIMITED);
+  assert.deepEqual(d.closes, [1008]);
+  assert.equal(d.session.userId, null);
+  assert.equal(g.events('auth_ok').length, 0);
+  await g.advance(10_000); // no auth timeout after the close
+  assert.deepEqual(first.closes, [1008]);
+  assert.deepEqual(d.closes, [1008]);
+});
+
 test('event log: auth_ok once per connection (throttle); always without a connId', () => {
   const db = openDb();
   const logEvent = createEventLog({ db, getSettings: () => DEFAULTS, now: () => 7 });
@@ -946,8 +1220,8 @@ test('an unexpected error while handling activate/auth replies server_error and 
   d.session.onClose();
   assert.deepEqual(g.registry.all().map((x) => x.session), [phone.session]);
 
-  // and a failure before the check (the session's clock)
-  const e = g.connect({ now: () => { throw new Error('clock broke'); } });
+  // and a failure before the check (the per-IP guard's limiter)
+  const e = g.connect({ limiter: { count() { throw new Error('limiter broke'); }, hit: () => true } });
   await e.msg({ type: 'auth', deviceId: phone.deviceId, sig: phone.key.sign(e.nonce) });
   assert.deepEqual(e.sent.slice(1), [SERVER_ERROR]);
   assert.deepEqual(e.closes, [1011]);
@@ -955,7 +1229,7 @@ test('an unexpected error while handling activate/auth replies server_error and 
   assert.deepEqual(logged.mock.calls.map((x) => x.arguments), [
     ['session error:', 'auth', 'disk I/O error'],
     ['session error:', 'activate', 'disk I/O error'],
-    ['session error:', 'auth', 'clock broke'],
+    ['session error:', 'auth', 'limiter broke'],
   ]);
 });
 
@@ -1023,7 +1297,7 @@ test('an unexpected error replies server_error and keeps the socket open; onMess
   assert.equal(g.hub.count(a.userId), 1);
 });
 
-test('an arm whose hub call throws releases its source: the next arm on another source goes ahead', async (t) => {
+test('an arm whose hub call throws leaves nothing in flight: the next arm on another source goes ahead', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   const g = setup();
   const a = await g.activateNew();

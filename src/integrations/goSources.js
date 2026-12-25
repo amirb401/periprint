@@ -65,6 +65,12 @@ export const fieldsFor = (key) => sourceFor(key).fields;
 export const defaultFieldFor = (key) => fieldsFor(key)[0].key;
 export const validField = (source, field) => fieldsFor(source).some((f) => f.key === field);
 
+// The one coercion rule for a source and field that came from outside (a client message):
+// an unknown or non-string source is 'last' (own keys only, so never 'constructor');
+// a field the source doesn't have is the source's default. Pass fieldKey a sourceKey result.
+export const sourceKey = (key) => (typeof key === 'string' && Object.hasOwn(GO_SOURCES, key) ? key : 'last');
+export const fieldKey = (source, field) => (validField(source, field) ? field : defaultFieldFor(source));
+
 // Goo endpoint paths, relative to the Goo origin.
 export const GO_PATHS = {
   last: (id) => `/api/last/${id}`,

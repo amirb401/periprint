@@ -2,7 +2,7 @@
 // and Goo messages; plus the registry of live sessions, one per user. Pure module: the DB,
 // watch hub, limiter, event log, settings, clock, timers and the socket's send/close are
 // injected. The caller owns the socket and the JSON framing.
-import { GO_SOURCES, validField, defaultFieldFor } from '../src/integrations/goSources.js';
+import { sourceKey, fieldKey } from '../src/integrations/goSources.js';
 import { newNonce, activate, authenticate } from './auth.js';
 import { getUser, setGooId, findUserByGooId, touchUser } from './repo/users.js';
 import { touchDevice } from './repo/devices.js';
@@ -15,9 +15,18 @@ const AUTH_FAIL_MAX = 20;
 const AUTH_FAIL_WINDOW_MS = 900_000;
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
+// Per-connection message cap (user decision R61): more than 60 frames within 60 s, pings and
+// pre-auth frames included, closes the socket.
+const MAX_MESSAGES = 60;
+const MESSAGE_WINDOW_MS = 60_000;
+// One limit_hit row per user and limit (per IP before auth) and one goo_id_taken row per
+// user, per 15 minutes (R61): a client stuck in a loop can't flood the event log.
+const LOG_THROTTLE_MS = 900_000;
 
 // Close codes. 4401 always follows a `refused` message; 1011 follows `server_error` when
-// activate/auth failed unexpectedly (its nonce is spent, so the socket is useless).
+// activate/auth failed unexpectedly (its nonce is spent, so the socket is useless); 1008
+// follows `rate_limited` (the message cap).
+const CLOSE_RATE_LIMITED = 1008;
 const CLOSE_SERVER_ERROR = 1011;
 const CLOSE_AUTH_TIMEOUT = 4002;
 const CLOSE_REPLACED = 4003;
@@ -27,11 +36,6 @@ const PING = '{"type":"ping"}';
 const NO_GOO_ID = 'Set your Goo ID first';
 const NOT_CONFIGURED = "Goo isn't configured on the server";
 const PAUSED = 'Goo is paused by PeriPrint right now';
-
-// The hub's coercion: an unknown or non-string source is 'last'; an invalid or non-string
-// field is the source's default.
-const coerceSource = (s) => (typeof s === 'string' && Object.hasOwn(GO_SOURCES, s) ? s : 'last');
-const coerceField = (source, f) => (validField(source, f) ? f : defaultFieldFor(source));
 
 // A client message: a JSON object with a string type, or null.
 function parse(text) {
@@ -76,9 +80,7 @@ export function createSession({
   let authTimer = null;
   let userId = null; // null until authenticated
   let deviceId = null;
-  // Sources with an arm in flight: source -> count, since a re-arm can overlap the arm it
-  // supersedes. maxWatches counts them, as hub.watches only lists finished arms.
-  const armsInFlight = new Map();
+  const arrivals = []; // this connection's frame times within the message window, oldest first
   const failKey = `authfail:${ip ?? 'unknown'}`;
 
   // Nothing is sent once the session has closed the socket or the socket has closed.
@@ -104,6 +106,22 @@ export function createSession({
   function refuse(reason, detail) {
     out({ type: 'refused', reason, detail: detail ?? '' });
     shut(CLOSE_REFUSED);
+  }
+
+  // Counts this frame; past the cap, replies rate_limited and closes. One limit_hit per user
+  // (per IP before auth) per LOG_THROTTLE_MS.
+  function flooded() {
+    const t = now();
+    while (arrivals.length && arrivals[0] <= t - MESSAGE_WINDOW_MS) arrivals.shift();
+    arrivals.push(t);
+    if (arrivals.length <= MAX_MESSAGES) return false;
+    sendError('rate_limited');
+    shut(CLOSE_RATE_LIMITED);
+    const who = userId === null ? `ip:${ip ?? 'unknown'}` : userId;
+    if (limiter.hit(`limit-logged:${who}:messages`, 1, LOG_THROTTLE_MS)) {
+      logEvent({ type: 'limit_hit', userId, deviceId, ip, detail: { which: 'messages' } });
+    }
+    return true;
   }
 
   function open() {
@@ -147,6 +165,10 @@ export function createSession({
       nonce: n, sig: m.sig, ip, now: now(),
     });
     if (!r.ok) return failed(r);
+    // activate() refuses only a revoked user: a suspended one gets the device and spends the
+    // code, but is refused here like at auth (the device signs in once the user is active).
+    const user = getUser(db, r.userId);
+    if (user.status !== 'active') return failed({ reason: user.status, detail: user.status_reason });
     enter(r.userId, r.deviceId); // activate() logged `activated`: no auth_ok
   }
 
@@ -195,7 +217,7 @@ export function createSession({
       pushAccount(); // the stored ID and the lock
       return;
     }
-    if (result === 'taken') {
+    if (result === 'taken' && limiter.hit(`taken-logged:${userId}`, 1, LOG_THROTTLE_MS)) {
       const other = findUserByGooId(db, m.gooId);
       logEvent({
         type: 'goo_id_taken', userId, deviceId, ip,
@@ -207,9 +229,12 @@ export function createSession({
 
   // --- Goo ---
 
+  // Every refusal gets its limit message; the log gets one row per user and limit per LOG_THROTTLE_MS.
   function refuseLimit(which, source, field) {
     out({ type: 'limit', which });
-    logEvent({ type: 'limit_hit', userId, deviceId, ip, source, field, detail: { which } });
+    if (limiter.hit(`limit-logged:${userId}:${which}`, 1, LOG_THROTTLE_MS)) {
+      logEvent({ type: 'limit_hit', userId, deviceId, ip, source, field, detail: { which } });
+    }
   }
 
   async function onArm(m) {
@@ -219,24 +244,18 @@ export function createSession({
     const settings = getSettings();
     // As for a peek, a pause refuses before the limits, so it costs no budget.
     if (settings.killSwitch) return out({ type: 'state', state: 'error', detail: PAUSED });
-    const source = coerceSource(m.source);
-    const field = coerceField(source, m.field);
+    const source = sourceKey(m.source);
+    const field = fieldKey(source, m.field);
     const lim = effectiveLimits(settings, user.limits);
-    // A same-source re-arm replaces that watch in the hub, so it doesn't count.
-    const others = new Set([...hub.watches(userId).map((w) => w.source), ...armsInFlight.keys()]);
+    // The user's watches and arms in flight, from the hub (so an arm a replaced session
+    // started counts too). A same-source re-arm replaces that one, so it doesn't count.
+    const others = new Set([...hub.watches(userId).map((w) => w.source), ...hub.arming(userId)]);
     others.delete(source);
     if (others.size >= lim.maxWatches) return refuseLimit('maxWatches', source, field);
     if (!limiter.hit(`arm:${userId}`, lim.armsPerHour, HOUR_MS)) return refuseLimit('armsPerHour', source, field);
-    armsInFlight.set(source, (armsInFlight.get(source) ?? 0) + 1);
-    try {
-      // The hub pushes every state, and refuses if the kill switch goes on meanwhile.
-      const res = await hub.arm({ userId, deviceId, gooId: user.goo_id, source, field, maxArmMinutes: lim.maxArmMinutes });
-      if (res.ok) logEvent({ type: 'arm', userId, deviceId, ip, source, field, detail: { watchId: res.watchId } });
-    } finally {
-      const left = armsInFlight.get(source) - 1;
-      if (left) armsInFlight.set(source, left);
-      else armsInFlight.delete(source);
-    }
+    // The hub pushes every state, and refuses if the kill switch goes on meanwhile.
+    const res = await hub.arm({ userId, deviceId, gooId: user.goo_id, source, field, maxArmMinutes: lim.maxArmMinutes });
+    if (res.ok) logEvent({ type: 'arm', userId, deviceId, ip, source, field, detail: { watchId: res.watchId } });
   }
 
   async function onPeek(m) {
@@ -246,8 +265,8 @@ export function createSession({
     const settings = getSettings();
     // A peek is Goo traffic: a pause refuses it before the limiter, so it costs no budget.
     if (settings.killSwitch) return out({ type: 'peekResult', value: null, error: PAUSED });
-    const source = coerceSource(m.source);
-    const field = coerceField(source, m.field);
+    const source = sourceKey(m.source);
+    const field = fieldKey(source, m.field);
     const lim = effectiveLimits(settings, user.limits);
     if (!limiter.hit(`peek:${userId}`, lim.peeksPerMinute, MINUTE_MS)) return refuseLimit('peeksPerMinute', source, field);
     const r = await hub.peek({ gooId: user.goo_id, source, field });
@@ -277,6 +296,7 @@ export function createSession({
     let handled = null; // the handler's message type, for the error report
     let authAttempt = false;
     try {
+      if (flooded()) return; // every frame counts, before anything is handled
       if (text === PING) return out({ type: 'pong' });
       const msg = parse(text);
       if (!msg) return sendError('bad_message');

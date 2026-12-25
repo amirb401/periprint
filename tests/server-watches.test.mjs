@@ -667,6 +667,60 @@ test('a newer arm on the same source supersedes an in-flight one; another source
   assert.deepEqual(u, [ARMING, ARMING, ARMING, armed(wOther), armed(wSecond)]); // nothing for the superseded arm
 });
 
+test('arming() lists a user’s arms in flight: only during the baseline, gone at once when cancelled', async () => {
+  const g = setup();
+  g.connect('u');
+  const noLast = { error: 'No last query for 12' };
+  assert.deepEqual(g.hub.arming('u'), []);
+
+  // success: listed while the baseline is in flight (per user), gone once armed
+  let baseline = g.hold();
+  let arming = g.arm('u');
+  assert.deepEqual(g.hub.arming('u'), ['last']);
+  assert.deepEqual(g.hub.arming('v'), []);
+  baseline.resolve(lastSearch('old'));
+  assert.equal((await arming).ok, true);
+  assert.deepEqual(g.hub.arming('u'), []);
+
+  // failure: gone once refused
+  baseline = g.hold();
+  arming = g.arm('u', { source: 'autofill', field: 'Name' });
+  assert.deepEqual(g.hub.arming('u'), ['autofill']);
+  baseline.resolve({ error: 'Invalid goo_id or PRO status required' });
+  assert.equal((await arming).fatal, true);
+  assert.deepEqual(g.hub.arming('u'), []);
+
+  // supersede: the newer arm keeps the entry when the older one finishes
+  const older = g.hold();
+  const newer = g.hold();
+  const first = g.arm('u', { source: 'last-bd', field: 'query' });
+  const second = g.arm('u', { source: 'last-bd', field: 'bd' });
+  assert.deepEqual(g.hub.arming('u'), ['last-bd']);
+  older.resolve(noLast);
+  assert.deepEqual(await first, DISARMED);
+  assert.deepEqual(g.hub.arming('u'), ['last-bd']);
+  newer.resolve(noLast);
+  assert.equal((await second).ok, true);
+  assert.deepEqual(g.hub.arming('u'), []);
+
+  // a disarm of all, or the kill switch: gone at once, while the baseline is still in flight
+  for (const cancel of [(hub) => hub.disarm('u', 'user'), (hub) => hub.setKillSwitch(true)]) {
+    baseline = g.hold();
+    arming = g.arm('u', { source: 'last-deleted' });
+    assert.deepEqual(g.hub.arming('u'), ['last-deleted']);
+    cancel(g.hub);
+    assert.deepEqual(g.hub.arming('u'), []);
+    baseline.resolve(noLast);
+    assert.deepEqual(await arming, DISARMED);
+    g.hub.setKillSwitch(false);
+  }
+
+  // a baseline that throws: the arm rejects and its entry is still released
+  g.answerNext({ get error() { throw new Error('bad answer'); } });
+  await assert.rejects(g.arm('u'), /bad answer/);
+  assert.deepEqual(g.hub.arming('u'), []);
+});
+
 test('arming again on the same source replaces the watch silently, leaving exactly one', async () => {
   const g = setup();
   const u = g.connect('u');
