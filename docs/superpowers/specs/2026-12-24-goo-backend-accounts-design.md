@@ -114,7 +114,7 @@ contained.
 ```
 PWA / later Flutter ──WebSocket (device-key auth)──► Render backend ──partner UA──► api.qoogle.co
                                                        │  SQLite on /var/data
-Admin (browser) ──HTTPS /admin (password + TOTP)─────►─┘
+Admin (browser) ──HTTPS /admin (Google sign-in)──────►─┘
 Cloudflare Worker: static site + relay only (/go/* removed)
 ```
 
@@ -136,8 +136,8 @@ needs two-way messages).
 - `events`: id, ts, user_id, device_id, type, source, field, value (nullable), detail (JSON), ip.
 - `goo_calls`: per-minute counters (minute, calls, errors, challenges), for the console chart.
 - `settings`: key/value (limits, kill switch, poll interval, store-values switch, retentions).
-- `admin`: one row: username, password hash (scrypt), TOTP secret, created_at.
 - `admin_sessions`, `audit`: admin sign-ins and every admin action (who/what/when/before/after).
+  There is no admin table: the admin is whoever signs in with Google as `ADMIN_EMAIL` (see Admin console).
 
 ### Activation and device key
 
@@ -236,10 +236,12 @@ enforces both. The server's stdout logs stay metadata-only (Render keeps them ou
 
 ### Admin console (`/admin`, served by the backend)
 
-Vanilla HTML/JS, no build, works on a phone. Sign-in: username + password (scrypt) + TOTP code.
-Session cookie `HttpOnly; Secure; SameSite=Strict`, plus an Origin check on every state-changing
-request. The first admin is created by a one-off command on the server (`node server/cli.js
-create-admin`), which prints the TOTP setup URI. No sign-up page.
+Vanilla HTML/JS, no build, works on a phone. Sign-in: Google (OpenID Connect, authorization code flow
+with PKCE and a state cookie), allowed only for the owner's Google address (`ADMIN_EMAIL`). Google's
+account security (including its 2-step verification) protects the console; there is no admin
+password, TOTP or create-admin command. (Owner decision, 2026-12-25: this replaces the original
+password + TOTP design.) Session cookie `HttpOnly; Secure; SameSite=Strict`, plus an Origin check on
+every state-changing request. No sign-up page.
 
 - **Users:** searchable list with status, Goo ID, device, last seen, and flags (code reuse,
   auth failures, limit hits). User page: details, notes, recent activity, suspend / reactivate /
@@ -279,7 +281,10 @@ socket at once.
 - A new Render web service on a non-sleeping plan with a 1 GB persistent disk at `/var/data`, DB
   file `/var/data/periprint.db` (WAL mode). Health check `/healthz`.
 - Env vars: `GOO_PARTNER_UA` (the full UA string with the key), `ALLOWED_ORIGINS`,
-  `COOKIE_SECRET` (if signed cookies are used), `DATA_DIR`.
+  `COOKIE_SECRET` (if signed cookies are used), `DATA_DIR`, `PUBLIC_ORIGIN` (the backend's own origin),
+  and for the admin's Google sign-in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (server-only, never sent
+  to a client, logged or shown) and `ADMIN_EMAIL`. The Google redirect URI is
+  `<PUBLIC_ORIGIN>/admin/api/oauth/callback`.
 - Backups: Render's daily disk snapshots. The builder may add a nightly SQLite `.backup` copy on the
   same disk.
 - **One backend for now**, used by both the dev and prod PWA (`ALLOWED_ORIGINS` lists both). Before
@@ -293,7 +298,8 @@ socket at once.
 
 Hard cutover: the owner is the only Goo user today, so no migration or parallel old route is needed.
 
-1. Deploy the backend, create the admin, generate the owner's own code.
+1. Deploy the backend, set up Google sign-in (OAuth client and env vars), sign in to the console, and
+   generate the owner's own code.
 2. Deploy the PWA version that uses the backend to **dev** and test end to end with Goo ID 99999.
 3. Deploy to prod. Remove the Worker `/go/*` route (and its `run_worker_first` entry, and the
    `GO_GATEWAY_*` secrets) in the same release.
@@ -306,8 +312,8 @@ Hard cutover: the owner is the only Goo user today, so no migration or parallel 
 - Must-cover: code single-use and reuse flagging; Goo ID uniqueness (`goo_id_taken`); signature verification and revoked/unknown
   devices; Goo ID set-once and admin unlock; poller sharing (two subscribers, one Goo call per tick,
   each with its own baseline/field); the settle rule; fire delivered after a reconnect; grace and
-  max-time disarm; every limit; kill switch; suspend mid-watch; retention job; admin auth (wrong
-  TOTP, session expiry, Origin check).
+  max-time disarm; every limit; kill switch; suspend mid-watch; retention job; admin auth (Google
+  sign-in: bad state, a non-admin account, Google errors; session expiry; Origin check).
 - Port the relevant cases from `tests/go.test.mjs` and `tests/gateway.test.mjs` to the new modules.
 - Manual end-to-end on a real iPhone and Android: activate, set ID, arm, search on Goo, print;
   Wi-Fi drop while armed; suspend from the console mid-arm.

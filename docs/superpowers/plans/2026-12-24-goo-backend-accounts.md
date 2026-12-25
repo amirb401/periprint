@@ -4,7 +4,7 @@
 
 **Goal:** Replace the open `/go/*` proxy and the Render gateway with one Node backend on Render. It holds accounts (activation code + device key), the locked Goo IDs, the server-side Goo pollers pushed to phones over WebSocket, limits, logs and an admin console. The PWA's Goo routine moves onto it.
 
-**Architecture:** `server/` is a plain Node 24 service (`node:http`, `node:sqlite`, `node:crypto`, plus `ws`). Pure modules with injected clock/fetch/timers are wired together in `server/index.js`. One WebSocket per phone carries activation, auth, arm/disarm/peek and pushes. The admin console is static vanilla HTML/JS under `/admin`, backed by a JSON API with cookie sessions (password + TOTP). The Goo source definitions move to `src/integrations/goSources.js`, which both the PWA and the server import (Render's root is the repo root for this reason).
+**Architecture:** `server/` is a plain Node 24 service (`node:http`, `node:sqlite`, `node:crypto`, plus `ws`). Pure modules with injected clock/fetch/timers are wired together in `server/index.js`. One WebSocket per phone carries activation, auth, arm/disarm/peek and pushes. The admin console is static vanilla HTML/JS under `/admin`, backed by a JSON API with cookie sessions (Google sign-in, limited to `ADMIN_EMAIL`). The Goo source definitions move to `src/integrations/goSources.js`, which both the PWA and the server import (Render's root is the repo root for this reason).
 
 **Tech Stack:** Node 24 (`node:sqlite` DatabaseSync, WAL), `ws@8`, WebCrypto ECDSA P-256, vanilla ES modules (PWA, no build), `node --test`.
 
@@ -16,6 +16,7 @@
 - The server's only npm dependency is `ws`. Everything else comes from Node built-ins.
 - **Never call `POST /api/thump/<id>`.** Manual Goo checks use `GET https://api.qoogle.co/api/last/99999` only.
 - The partner UA (`GOO_PARTNER_UA` env) exists only on the server and is never sent to a client or shown unmasked.
+- Admin sign-in is Google OpenID Connect (authorization code + PKCE), limited to `ADMIN_EMAIL` (owner decision, 2026-12-25). `GOOGLE_CLIENT_SECRET` exists only on the server and is never sent to a client, logged, or shown. Tests never contact Google (fake `fetch`).
 - Goo origin from `GOO_ORIGIN` env, default `https://api.qoogle.co`, paths = today's `GO_PATHS`.
 - Poll interval floor is **1000 ms**.
 - Defaults (`server/settings.js` `DEFAULTS`): `maxWatches: 1, maxArmMinutes: 30, armsPerHour: 30, peeksPerMinute: 6, pollMs: 1000, killSwitch: false, storeValues: true, eventRetentionDays: 90, valueRetentionDays: 30, firedHoldMinutes: 10, graceSeconds: 60`. Per-user overridable: `maxWatches, maxArmMinutes, armsPerHour, peeksPerMinute`.
@@ -52,10 +53,9 @@
 | `server/goo.js` | the Goo HTTP fetcher (UA, challenge retry, counters) |
 | `server/watches.js` | poller hub: one poller per (gooId, source), subscribers, hold/ack, grace, max time, peek |
 | `server/session.js` | per-socket protocol handler + registry of live sessions |
-| `server/admin/password.js`, `totp.js`, `api.js` | admin credentials and JSON API |
+| `server/admin/google.js`, `api.js` | admin Google sign-in and JSON API |
 | `server/admin/public/index.html`, `admin.js`, `admin.css` | console UI |
 | `server/index.js` | HTTP + WebSocket wiring, timers, env |
-| `server/cli.js` | `create-admin` |
 | `src/core/deviceKey.js` | PWA device key create/load/sign |
 | `src/integrations/gooClient.js` | PWA WebSocket client (replaces `GoWatcher`) |
 | `src/ui/account.js` | activation screen + account line |
@@ -110,7 +110,7 @@ test('every GO_SOURCES key has a path', () => {
   - devices: `addDevice(db, { userId, publicKey, platform, now }) → id` (revokes the user's other live devices in the same transaction), `getDevice(db, id)`, `revokeDevices(db, userId, now)`, `touchDevice(db, id, { now, ip })`.
   - events: `addEvent(db, { ts, userId, deviceId, type, source, field, value, detail, ip })`, `queryEvents(db, { userId, type, from, to, limit = 200, before }) → rows` (newest first), `purgeEvents(db, { now, eventDays, valueDays }) → { deleted, cleared }`, `bumpGooCalls(db, minute, { calls, errors, challenges })` (upsert-add), `gooCallsSince(db, minute) → rows`.
   - settings: `readSettings(db) → object` (raw stored keys), `writeSettings(db, patch)`.
-  - admin: `getAdmin(db)`, `createAdmin(db, { username, passwordHash, totpSecret, now })` (refuses if one exists), `createAdminSession(db, { tokenHash, expiresAt, ip, now })`, `getAdminSession(db, tokenHash)`, `deleteAdminSession(db, tokenHash)`, `addAudit(db, { ts, action, target, before, after, ip })`, `listAudit(db, { limit, before })`.
+  - admin: `getAdmin(db)`, `createAdmin(db, { username, passwordHash, totpSecret, now })` (refuses if one exists; both, and the `admin` table, are removed again in Task 8 when sign-in moves to Google), `createAdminSession(db, { tokenHash, expiresAt, ip, now })`, `getAdminSession(db, tokenHash)`, `deleteAdminSession(db, tokenHash)`, `addAudit(db, { ts, action, target, before, after, ip })`, `listAudit(db, { limit, before })`.
 
 - [ ] **Step 1: Write `server/package.json`**: `{ "name": "periprint-server", "private": true, "type": "module", "engines": { "node": ">=22.5" }, "dependencies": { "ws": "^8.18.0" } }`. Run `cd server && npm install`. Commit the lockfile. Add `server/node_modules` and `server/data` to `.gitignore`.
 - [ ] **Step 2: Write the failing tests** in `tests/server-repo.test.mjs` (fresh `openDb()` per test):
@@ -289,23 +289,43 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 
 ---
 
-### Task 8: Admin credentials (password, TOTP, CLI)
+### Task 8: Admin Google sign-in (replaces password, TOTP and CLI)
+
+> Owner decision (2026-12-25): the admin signs in with Google, limited to `ADMIN_EMAIL`. This replaces the password/TOTP/`create-admin` design first built in this task. Those commits stay in history; this task deletes their files.
 
 **Files:**
-- Create: `server/admin/password.js`, `server/admin/totp.js`, `server/cli.js`
-- Test: `tests/server-admin-auth.test.mjs`
+- Create: `server/admin/google.js`
+- Delete: `server/admin/password.js`, `server/admin/totp.js`, `server/cli.js`, `tests/server-admin-auth.test.mjs`
+- Modify: `server/db.js` (drop the `admin` table: edit the initial schema in place, since nothing is deployed yet, with no new migration), `server/repo/admin.js` (remove `getAdmin` and `createAdmin`), and the tests that used them
+- Test: `tests/server-admin-google.test.mjs`
 
 **Interfaces:**
-- Produces:
-  - `hashPassword(pw) → string` in the format `scrypt$16384$8$1$<salt b64u>$<hash b64u>` (64-byte key). `verifyPassword(pw, stored) → boolean` (timing-safe).
-  - `newTotpSecret() → base32 string` (20 random bytes). `totp(secretB32, timeMs, digits = 6) → string` (RFC 6238, SHA-1, 30 s step). `verifyTotp(secretB32, code, timeMs) → boolean` (accepts ±1 step). `otpauthUri(secret, username) → 'otpauth://totp/PeriPrint:<username>?secret=<secret>&issuer=PeriPrint'`.
-  - `node server/cli.js create-admin <username>`: reads the password from env `ADMIN_PASSWORD` (≥ 12 chars) and `DATA_DIR`, refuses if an admin exists, prints the otpauth URI once.
+- Produces: `createGoogleAuth({ clientId, clientSecret, redirectUri, adminEmail, fetchFn = fetch, now = Date.now, timeoutMs = 10_000 }) → { configured, start(), finish({ code, state, cookieState }) }`
+  - `configured` is true only when all four strings are non-empty.
+  - `start() → { state, url }`:
+    - It creates a random `state` (32 bytes, base64url) and a PKCE verifier (32 bytes, base64url).
+    - It keeps them in memory for 10 minutes, at most 1,000 pending (the oldest is dropped).
+    - `url` is `https://accounts.google.com/o/oauth2/v2/auth` with `client_id`, `redirect_uri`, `response_type=code`, `scope=openid email`, `state`, `code_challenge` (the S256 of the verifier) and `code_challenge_method=S256`.
+  - `finish({ code, state, cookieState }) → Promise<{ ok: true, email } | { ok: false, reason, email? }>`, which never throws:
+    - `state` must equal `cookieState` and be pending and unexpired. It is consumed either way. Otherwise the reason is `bad_state`, and Google is not called.
+    - It POSTs to `https://oauth2.googleapis.com/token`, form-encoded: `code`, `client_id`, `client_secret`, `redirect_uri`, `grant_type=authorization_code`, `code_verifier`. The request has a timeout. A network error or timeout gives `google_unreachable`, a non-2xx gives `google_refused`, and no usable `id_token` gives `google_bad_response`.
+    - The ID token comes straight from Google's token endpoint over TLS, so its claims are checked without verifying the signature (OpenID Connect Core 3.1.3.7). `iss` must be `https://accounts.google.com` or `accounts.google.com`, `aud` must equal `clientId`, `exp` must be in the future (60 s leeway), and `email_verified` must be true. Otherwise the reason is `bad_token`.
+    - The token's `email` is compared case-insensitively with `adminEmail`. A match gives `{ ok: true, email }`; anything else gives `{ ok: false, reason: 'not_admin', email }`.
+    - It never logs or returns the code, the tokens or the client secret.
 
-- [ ] **Step 1: Write failing tests**: the RFC 6238 vector with the secret = base32 of ASCII `12345678901234567890` (`GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ`) at `59_000` ms → `totp(..., 8)` = `'94287082'`, and at `1111111109_000` → `'07081804'`; `verifyTotp` accepts the previous step and rejects 2 steps away; hash/verify round-trip, wrong password false, two hashes of the same password differ.
+- [ ] **Step 1: Write failing tests** with a fake `fetch` and clock:
+  - the `start()` URL parameters and the S256 challenge;
+  - a state that is mismatched, unknown, expired or reused gives `bad_state` with no fetch;
+  - a Google network error, a 400, non-JSON and a missing `id_token` give the matching reasons;
+  - a wrong `iss`, a wrong `aud`, an expired token and an unverified email give `bad_token`;
+  - another verified email gives `not_admin` with that email;
+  - the admin's email in a different case gives `ok`;
+  - the token request body carries the verifier, the redirect URI and the secret;
+  - pending states are capped.
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit** `git commit -m "feat(server): admin password hashing, TOTP and create-admin CLI"`
+- [ ] **Step 3: Implement**, delete the old files, and drop the `admin` table and its repo functions.
+- [ ] **Step 4: Run** `npm test`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "feat(server): admin Google sign-in; remove password, TOTP and create-admin"`
 
 ---
 
@@ -316,9 +336,9 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 - Test: `tests/server-admin-api.test.mjs`
 
 **Interfaces:**
-- Consumes: Tasks 2–8. `registry.get(userId)?.pushAccount()` / `.kick()`, `hub.disarm`, `hub.live`, `hub.setKillSwitch`.
-- Produces: `createAdminApi({ db, hub, registry, publicOrigin, now, limiter }) → { handle({ method, path, headers, body, ip }) → Promise<{ status, headers, body }> }` for `path` under `/admin/api/`. JSON in and out.
-  - Session: `POST login {username, password, totp}` sets the cookie `pp_admin=<32-byte b64u token>; HttpOnly; Secure; SameSite=Strict; Path=/admin; Max-Age=43200`. The DB stores a sha256 of the token. Login is limited to 5 per 15 min per IP, logged in audit as `login` / `login_fail`. `POST logout`.
+- Consumes: Tasks 2–8 (`createGoogleAuth` from Task 8). `registry.get(userId)?.pushAccount()` / `.kick()`, `hub.disarm`, `hub.live`, `hub.setKillSwitch`.
+- Produces: `createAdminApi({ db, hub, registry, publicOrigin, now, limiter, google }) → { handle({ method, path, headers, body, ip }) → Promise<{ status, headers, body }> }` for `path` under `/admin/api/`. JSON in and out.
+  - Session (Google sign-in, Task 8): `GET oauth/start` redirects (302) to Google and sets `pp_oauth=<state>; HttpOnly; Secure; SameSite=Lax; Path=/admin/api/oauth; Max-Age=600`. `GET oauth/callback?code&state` clears `pp_oauth` and calls `google.finish`. On success it sets the cookie `pp_admin=<32-byte b64u token>; HttpOnly; Secure; SameSite=Strict; Path=/admin; Max-Age=43200` and redirects to `/admin/`. On failure it redirects to `/admin/?login=<reason>`. The DB stores a sha256 of the token. `oauth/start` and `oauth/callback` share a limit of 10 per 15 min per IP. Sign-ins are logged in audit as `login` / `login_fail` with the Google email. `POST logout`.
   - Every other route needs a valid session (401 otherwise). Every non-GET needs `Origin === publicOrigin` (403 otherwise).
   - Routes:
     - `GET users?q&status&offset`, `GET users/:id` (user + devices + last 100 events + unused codes for that user)
@@ -331,7 +351,7 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
     - `GET audit?before`
   - Every mutating route writes `addAudit` with before/after. Changes to a user also log the event `account_changed` on that user (the spec's event list).
 
-- [ ] **Step 1: Write failing tests**: login with wrong TOTP → 401 and an audit `login_fail`; 6th attempt → 429; a request without the cookie → 401; a POST with a wrong `Origin` → 403; suspend → the fake session got `kick('suspended', reason)` and the hub disarm was called with `suspended`; `PATCH settings {pollMs: 500}` → 400; `GET settings` never contains the full UA; `POST codes {count: 3}` → 3 codes plus an audit row.
+- [ ] **Step 1: Write failing tests**: a callback whose state doesn't match → redirect to `/admin/?login=failed` with no Google call; a non-admin Google account → `/admin/?login=not_admin` and an audit `login_fail`; the admin's account → the session cookie, a redirect to `/admin/` and an audit `login`; the 11th oauth request in 15 min → `/admin/?login=too_many_attempts`; a request without the cookie → 401; a POST with a wrong `Origin` → 403; suspend → the fake session got `kick('suspended', reason)` and the hub disarm was called with `suspended`; `PATCH settings {pollMs: 500}` → 400; `GET settings` never contains the full UA; `POST codes {count: 3}` → 3 codes plus an audit row.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement** with a small route table (method + regex). No framework.
 - [ ] **Step 4: Run.** Expected: PASS.
@@ -350,7 +370,7 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 **Interfaces:**
 - Consumes: everything above.
 - Produces: `startServer({ port, dataDir, env, fetchFn = fetch, now = Date.now }) → Promise<{ url, close() }>` (exported for tests; the module also self-starts when run directly).
-  - Env: `PORT`, `DATA_DIR` (default `./data`; DB at `<DATA_DIR>/periprint.db`), `GOO_PARTNER_UA` (required: warn and refuse every `arm`/`peek` with "Goo isn't configured on the server" when missing), `GOO_ORIGIN`, `ALLOWED_ORIGINS` (comma list), `PUBLIC_ORIGIN`.
+  - Env: `PORT`, `DATA_DIR` (default `./data`; DB at `<DATA_DIR>/periprint.db`), `GOO_PARTNER_UA` (required: warn and refuse every `arm`/`peek` with "Goo isn't configured on the server" when missing), `GOO_ORIGIN`, `ALLOWED_ORIGINS` (comma list), `PUBLIC_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAIL` (warn when any is missing: the console can't sign in). The Google redirect URI is `<PUBLIC_ORIGIN>/admin/api/oauth/callback`.
   - Routes:
     - `GET /healthz` → `{ ok: true }`
     - `/admin` and `/admin/` → `server/admin/public/index.html`; `/admin/*.js|css` → static, `cache-control: no-store`
@@ -367,9 +387,9 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 - [ ] **Step 2: Run** `node --test tests/server-index.test.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement `server/index.js`.**
 - [ ] **Step 4: Update the config:**
-  - `render.yaml`: a new service `periprint-backend`, `rootDir` unset (repo root), `buildCommand: cd server && npm ci`, `startCommand: node server/index.js`, `healthCheckPath: /healthz`, a disk `{ name: data, mountPath: /var/data, sizeGB: 1 }`, env `NODE_VERSION=24`, `DATA_DIR=/var/data`, and `GOO_PARTNER_UA`, `ALLOWED_ORIGINS`, `PUBLIC_ORIGIN` as `sync: false`. `buildFilter` paths: `server/**`, `src/integrations/goSources.js`. Leave the region unset with a comment: "choose at creation".
+  - `render.yaml`: a new service `periprint-backend`, `rootDir` unset (repo root), `buildCommand: cd server && npm ci`, `startCommand: node server/index.js`, `healthCheckPath: /healthz`, a disk `{ name: data, mountPath: /var/data, sizeGB: 1 }`, env `NODE_VERSION=24`, `DATA_DIR=/var/data`, and `GOO_PARTNER_UA`, `ALLOWED_ORIGINS`, `PUBLIC_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAIL` as `sync: false`. `buildFilter` paths: `server/**`, `src/integrations/goSources.js`. Leave the region unset with a comment: "choose at creation".
   - `.assetsignore`: replace `gateway/` with `server/`.
-  - `DEPLOY.md`: the new "Backend (Render)" section, covering setup, the create-admin command via the Render shell, env vars, "deploy only when Live shows no watches", and the later dev split.
+  - `DEPLOY.md`: the new "Backend (Render)" section, covering setup, Google sign-in setup (OAuth client, redirect URI, env vars), env vars, "deploy only when Live shows no watches", and the later dev split.
 - [ ] **Step 5: Delete** `gateway/` and `tests/gateway.test.mjs`.
 - [ ] **Step 6: Run** `npm test`. Expected: all PASS.
 - [ ] **Step 7: Commit** `git commit -m "feat(server): HTTP/WebSocket entry, Render blueprint; remove old gateway"`
@@ -386,6 +406,7 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 - Consumes: the Task 9 routes only.
 - Produces:
   - Pages (hash routes): `#login`, `#users`, `#user/<id>`, `#codes`, `#live`, `#logs`, `#settings`, `#audit`. Spec "Admin console" lists each page's contents.
+  - `#login` shows a "Sign in with Google" link to `/admin/api/oauth/start`. When the page was opened with `?login=<reason>` (`not_admin`, `failed`, `cancelled`, `too_many_attempts`, `not_configured`), it also shows a message for that reason.
   - Layout:
     - Mobile-first, works at 360 px width. Nav collapses to a top bar.
     - Calm style matching the PWA (system font, the same dark palette as `styles.css`).
@@ -397,8 +418,8 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
     - Any 401 sends you to `#login`.
 
 - [ ] **Step 1: Build the three files.**
-- [ ] **Step 2: Manual check:** run `DATA_DIR=./server/data ADMIN_PASSWORD=… node server/cli.js create-admin me`, add the URI to an authenticator, then `PUBLIC_ORIGIN=http://localhost:10000 GOO_PARTNER_UA=x node server/index.js`. Expected:
-  - Login works.
+- [ ] **Step 2: Manual check.** This needs a Google OAuth client; if none exists yet, do it with the owner at Task 14. Register `http://localhost:10000/admin/api/oauth/callback` as a redirect URI, then run `PUBLIC_ORIGIN=http://localhost:10000 GOO_PARTNER_UA=x GOOGLE_CLIENT_ID=… GOOGLE_CLIENT_SECRET=… ADMIN_EMAIL=… node server/index.js`. Expected:
+  - Sign in with Google works, and another Google account is refused.
   - You can generate 3 codes, suspend and reactivate a user created with one of them, change `pollMs` to 1500, and see 500 refused.
   - Audit shows each action.
   - Chrome DevTools at 375 px has no horizontal scroll.
@@ -505,8 +526,8 @@ test('bumpGooCalls adds within the same minute', () => { /* two bumps → calls 
 **Files:**
 - Modify: `src/integrations/gooClient.js` (`DEFAULT_BACKEND_URL` = the real service URL), `DEPLOY.md` (fill in the URL)
 
-- [ ] **Step 1:** In Render, create the Blueprint service from `render.yaml` (paid instance, the region the owner picks, 1 GB disk). Set `GOO_PARTNER_UA`, `ALLOWED_ORIGINS=https://periprint.blizovsky37.workers.dev,https://periprint-dev.blizovsky37.workers.dev`, `PUBLIC_ORIGIN=https://<service>.onrender.com`. Expected: `/healthz` → `{"ok":true}`.
-- [ ] **Step 2:** In the Render shell: `ADMIN_PASSWORD=… node server/cli.js create-admin <name>`, then add the URI to an authenticator. Expected: console login works.
+- [ ] **Step 1:** In Render, create the Blueprint service from `render.yaml` (paid instance, the region the owner picks, 1 GB disk). Set `GOO_PARTNER_UA`, `ALLOWED_ORIGINS=https://periprint.blizovsky37.workers.dev,https://periprint-dev.blizovsky37.workers.dev`, `PUBLIC_ORIGIN=https://<service>.onrender.com`, plus the Google sign-in env from Step 2. Expected: `/healthz` → `{"ok":true}`.
+- [ ] **Step 2:** Google sign-in. In Google Cloud Console, create a project, the OAuth consent screen (External; scopes `openid` and `email`; add the owner's Gmail as a test user or publish the app), and an OAuth client (Web application) with the redirect URI `https://<service>.onrender.com/admin/api/oauth/callback`. In Render, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ADMIN_EMAIL`. Expected: `/admin` → Sign in with Google → the console, and another Google account is refused.
 - [ ] **Step 3:** Read-only check of the PRO paths on `api.qoogle.co`: from the Render shell run `curl -A "$GOO_PARTNER_UA" https://api.qoogle.co/pro-api/<owner PRO id>/last-deleted` from the Render shell. Expected: JSON (if the error strings or shape differ from `11q.co`, set `GOO_ORIGIN=https://11q.co`).
 - [ ] **Step 4:** Set `DEFAULT_BACKEND_URL`, commit, and run `npm run deploy:dev`. On the owner's real iPhone (installed home-screen app) and Android:
   - activate, set ID, arm, search on Goo, print
