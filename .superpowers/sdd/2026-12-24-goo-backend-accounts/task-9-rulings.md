@@ -1,0 +1,185 @@
+# Task 9 — controller rulings (binding where the brief is silent)
+
+These are requirements decided by the controller. The brief is still the primary source; these settle what it leaves open.
+
+## Factory and request shape
+- `createAdminApi({ db, hub, registry, publicOrigin, now, limiter, google, gooPartnerUa = '' })`. `google` is the Task 8 `createGoogleAuth(...)` object (`configured`, `start()`, `finish()`). `gooPartnerUa` is ruling R12: it is used only for the masked value in `GET settings`.
+- `handle({ method, path, headers, body, ip })`:
+  - `path` is the request target as received, including any query, e.g. `/admin/api/users?q=a&offset=50`. Parse it with `new URL(path, 'http://x')`.
+  - `headers` uses lower-case names, as Node's `req.headers` does.
+  - `body` is the raw request body string. It may be `''` or `undefined` for GET.
+  - A non-empty body that is not a JSON object gets 400 `{ error: 'bad_json' }`.
+- Responses are `{ status, headers, body }`:
+  - JSON responses: `body` is a JSON string, and `headers` always include `content-type: application/json; charset=utf-8` and `cache-control: no-store`.
+  - The two oauth routes answer with redirects instead (see Origin and session).
+  - The oauth routes and logout add `set-cookie`. Its value is a string or an array of strings (the callback sets two cookies); Task 10 writes it with `res.writeHead`, which accepts arrays.
+- Errors are JSON `{ error: '<code>', ...extra }`. An unknown route or method gets 404 `{ error: 'not_found' }`. An unexpected exception gets 500 `{ error: 'server_error' }`. Never echo internals.
+- Use a small route table (method + regex), with no framework.
+- Output uses DB column names as stored (snake_case rows), plus the extra computed fields named below. Never output `devices.public_key`, any token or token hash, the Google client secret, or anything Google returned.
+
+## Origin and session
+- Every non-GET request, including `logout`, needs `headers.origin === publicOrigin`. Otherwise it gets 403 `{ error: 'bad_origin' }`. A missing Origin also gets 403. Check Origin before anything else for non-GET.
+- Every route except `GET oauth/start`, `GET oauth/callback` and `POST logout` needs a valid session. Otherwise it gets 401 `{ error: 'unauthorized' }`.
+  - The session token comes from the `pp_admin` cookie, read from the `cookie` header.
+  - Look it up by `sha256(token)` as hex.
+  - A session with `expires_at <= now()` gets 401, and its row is deleted (ruling R18 test).
+- Admin sign-in is Google (owner decision, 2026-12-25; Task 8's `google` object). The two oauth routes are browser navigations, so they answer with redirects: `{ status: 302, headers: { location, 'cache-control': 'no-store', 'set-cookie'? }, body: '' }`.
+  - `location` is either the URL from `google.start()` or a fixed same-origin path: `/admin/` or `/admin/?login=<reason>`. It is never a value taken from the request.
+  - `<reason>` is one of `not_admin`, `failed`, `cancelled`, `too_many_attempts` or `not_configured`. Task 11 shows a message for each.
+- Limiter first (ruling R65): both oauth routes start with `limiter.hit('oauth:' + ip, 10, 900_000)`. A refusal redirects to `/admin/?login=too_many_attempts`. Nothing else runs: no `start`, no `finish`, no audit row. A sign-in costs two hits (start + callback).
+- `GET oauth/start`:
+  - When `!google.configured`, redirect to `/admin/?login=not_configured`.
+  - Otherwise, `{ state, url } = google.start()`. Redirect to `url` with `set-cookie: pp_oauth=<state>; HttpOnly; Secure; SameSite=Lax; Path=/admin/api/oauth; Max-Age=600`.
+  - The cookie is Lax, not Strict: Google's redirect back is a cross-site top-level navigation, and Strict cookies don't go along with it.
+- `GET oauth/callback?code&state` (or `?error=…&state` when the user cancels at Google):
+  - Every response from it clears the state cookie: `pp_oauth=; HttpOnly; Secure; SameSite=Lax; Path=/admin/api/oauth; Max-Age=0`.
+  - When the query has `error`:
+    - Do not call `finish`.
+    - Write audit `login_fail` with `target: null` and `after: { reason: 'cancelled' }`.
+    - Redirect to `/admin/?login=cancelled`.
+  - Otherwise, call `r = await google.finish({ code, state, cookieState })`. `code` and `state` come from the query; `cookieState` is the `pp_oauth` cookie's value, or undefined.
+  - When `r.ok`:
+    - Generate a 32-byte random base64url token.
+    - Call `createAdminSession(db, { tokenHash: sha256hex(token), expiresAt: now() + 43_200_000, ip, now: now() })`.
+    - Write audit `login` with `target: r.email`.
+    - Redirect to `/admin/` with both cookies: `pp_admin=<token>; HttpOnly; Secure; SameSite=Strict; Path=/admin; Max-Age=43200`, plus the `pp_oauth` clearing cookie.
+  - Otherwise:
+    - Write audit `login_fail` with `target: r.email ?? null` and `after: { reason: r.reason }`.
+    - Redirect to `/admin/?login=not_admin` when `r.reason === 'not_admin'`, to `/admin/?login=not_configured` when it is `'not_configured'`, and to `/admin/?login=failed` otherwise. `finish` reasons are `not_configured`, `bad_state`, `google_unreachable`, `google_refused`, `google_bad_response`, `bad_token`, `not_admin` and `server_error`. Never put the email in the redirect URL.
+  - Never echo the code, the state or anything Google returned.
+- `POST logout`:
+  - It needs Origin but not a valid session, and is idempotent.
+  - It deletes the session if the cookie maps to one.
+  - It writes audit `logout` only when a session was deleted.
+  - It returns 200 `{ ok: true }` with `set-cookie: pp_admin=; HttpOnly; Secure; SameSite=Strict; Path=/admin; Max-Age=0`.
+
+## Validation (400 with a specific `error` code)
+- Query integers `offset`, `userId`, `from`, `to` and `before` must be decimal safe integers, with `offset ≥ 0` and the others `≥ 1` (`from`/`to` ≥ 0). Anything else gets 400.
+- `:id` must be a positive safe integer. An unknown user gets 404 `{ error: 'not_found' }`, checked BEFORE any repo write. `setGooId`/`adminSetGooId` throw on an unknown user.
+- `PATCH users/:id`:
+  - Allowed keys are exactly `name`, `email`, `notes`, `status`, `statusReason` and `limits`. Unknown keys get 400 `unknown_field`. An empty patch gets 400 `empty_patch`.
+  - `name` and `email`: trimmed non-empty strings, at most 200 characters.
+  - `notes`: a string of at most 5000 characters, or null.
+  - `status`: one of `active`, `suspended`, `revoked`.
+  - `statusReason`: a string of at most 500 characters, or null.
+  - `limits`: null, or an object whose keys are in `USER_OVERRIDABLE` and whose values pass the same per-key check as settings. Export the existing `validValue` from server/settings.js and reuse it. Do not duplicate the rules.
+- `PUT users/:id/goo-id { gooId }`: `gooId` must be a string or null.
+- `POST codes { count, channel, note }`:
+  - `count` defaults to 1 and must be a safe integer from 1 to 100.
+  - `channel` defaults to `'direct'` and must be one of `direct`, `appstore`, `playstore`.
+  - `note` defaults to `''` and must be a string of at most 500 characters.
+- `POST users/:id/codes { note }`: same `note` rule.
+- `GET codes?state`: `state` is absent or one of `unused`, `used`, `revoked`. Anything else gets 400.
+
+## Routes
+- `GET users?q&status&offset`:
+  - Returns `{ users, total?, offset, limit: 50 }`. Each row is the user row plus:
+    - `device`: the active (non-revoked) device as `{ id, platform, created_at, last_seen_at }`, or null.
+    - `flags`: 7-day counts `{ codeReuse, gooIdTaken, authFail, limitHit }`, each a non-negative integer, computed from events since `now() - 7 days` (rulings R8 and R68). Task 11 shows code reuse and Goo ID taken as a flag when the count is above 0, and shows the auth-failure and limit-hit counts. Event types: `code_reuse` on the code's user, `goo_id_taken` (on the requester and on `detail.otherUserId`, stored as JSON text, so use `json_extract`), `auth_fail` and `limit_hit`. limit_hit rows are throttled to one per user per limit per 15 minutes, so the count is rows, not refusals.
+  - `gooIdTaken` is true when the user is the requester of a `goo_id_taken` event OR its `detail.otherUserId`.
+  - Add the needed queries to the repo files: `server/repo/events.js` for the flags, and a devices helper in `server/repo/devices.js`. Avoid N+1 queries for the list where reasonable, but correctness first.
+  - `status` is absent or one of the three statuses (400 otherwise).
+- `GET users/:id` returns `{ user (with device + flags), devices, events, codes }`:
+  - `devices`: all of the user's devices, including revoked ones, without `public_key`.
+  - `events`: `queryEvents(db, { userId, limit: 100 })`.
+  - `codes`: that user's unused codes. Add `listUserCodes(db, userId)` to server/repo/codes.js.
+- `PATCH users/:id`:
+  - Call `updateUser`. If `status` changed to `suspended` or `revoked`:
+    - `hub.disarm(id, 'suspended')`.
+    - Then `registry.get(id)?.kick(newStatus, statusReason ?? <stored status_reason> ?? '')`.
+  - Otherwise, call `registry.get(id)?.pushAccount()`.
+  - Write `addAudit({ ts, action: 'user_update', target: 'user:' + id, before, after, ip })`. `before` and `after` hold only the changed keys.
+  - Write `addEvent(db, { ts, userId: id, type: 'account_changed', detail: { fields: [...changedKeys] }, ip })`.
+  - Return 200 `{ user }`, re-read.
+  - A patch that changes nothing (the same values) writes no audit row and no event, and returns 200.
+- `PUT users/:id/goo-id { gooId }`:
+  - Call `adminSetGooId`.
+    - `'invalid'` gets 400 `invalid_goo_id`.
+    - `'taken'` gets 409 `{ error: 'taken', otherUserId }`, using `findUserByGooId`.
+  - On `'ok'` with a changed value:
+    - Always call `hub.disarm(id, 'admin')` (ruling R62). Watches and arms still reading their baseline poll the old ID. `disarm` without a watchId also cancels the arms in flight, and it pushes nothing when the user had neither.
+    - Write audit `goo_id_set` with before and after.
+    - Write event `account_changed` with `{ fields: ['gooId'] }`.
+    - Call `pushAccount()`.
+  - Return 200 `{ user }`.
+- `POST users/:id/codes { note }`:
+  - Call `createCodes(db, { count: 1, channel: user.channel, note, userId: id, now: now() })`.
+  - Write audit `code_issue` with `after: { userId: id, note }`. Do not put the code itself in the audit.
+  - Return 201 `{ codes }`.
+- `POST users/:id/disarm`:
+  - Call `hub.disarm(id, 'admin')`.
+  - Write audit `disarm`.
+  - Return 200 `{ ok: true }`.
+- `GET codes?state&offset`:
+  - Call `listCodes(db, { state, limit: 50, offset })`.
+  - Return `{ codes: rows, total, offset, limit: 50 }`.
+- `POST codes { count, channel, note }`:
+  - Call `createCodes`.
+  - Write ONE audit row `codes_create` with `after: { count, channel, note }`, without the codes.
+  - Return 201 `{ codes }`.
+- `POST codes/:code/revoke`:
+  - An unknown code (`getCode`) gets 404.
+  - If `revokeCode` returns false (already used or revoked), return 409 `{ error: 'not_revocable' }`.
+  - Otherwise write audit `code_revoke` with `target: 'code:' + <normalised code>` and return 200 `{ ok: true }`.
+- `GET live`:
+  - Returns `{ watches: hub.live(), connections: registry.all().length, gooCalls: gooCallsSince(db, Math.floor((now() - 6 * 3_600_000) / 60_000) * 60_000) }`.
+  - `gooCalls` takes the minute unit, as ruling R3 defines.
+- `GET events?userId&type&from&to&before`:
+  - Call `queryEvents(db, { userId, type, from, to, before, limit: 200 })`.
+  - Return `{ events }`. `type` is an optional string of at most 40 characters.
+- `GET settings`:
+  - Returns `{ settings: getSettings(db), gooPartnerUa: mask(gooPartnerUa) }`.
+  - `mask(ua)` is `''` for an empty `ua`. Otherwise it is `ua.slice(0, Math.min(12, Math.floor(ua.length / 2))) + '…'`, so it never shows a whole short UA.
+  - Test that the response never contains the full UA, for a long UA and for a short one.
+- `PATCH settings`:
+  - Call `updateSettings(db, patch)`. `{ ok: false, error }` gets 400 `{ error }`.
+  - On success, if `killSwitch` changed, call `hub.setKillSwitch(newValue)`.
+  - Write audit `settings_update` with the changed keys before and after.
+  - Return 200 `{ settings }`.
+- `GET audit?before`:
+  - Call `listAudit(db, { before, limit: 100 })`.
+  - Return `{ audit }`.
+
+## Tests (tests/server-admin-api.test.mjs)
+- Setup:
+  - An in-memory `openDb()`.
+  - A fake `google` object `{ configured, start(), finish() }` that records its calls and returns scripted results. `start()` returns `{ state: 'S1', url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x' }`. Never use a real fetch.
+  - A helper that signs in through the callback and returns the `pp_admin` cookie for later requests.
+  - A fake clock `now`.
+  - A real `createLimiter(now)`.
+  - A fake hub recording `disarm`/`setKillSwitch` calls and returning fixed `live()`.
+  - A fake registry whose sessions record `kick`/`pushAccount`.
+- Cover every brief case, plus:
+  - Expired session gets 401 (ruling R18).
+  - `oauth/start` sets the exact `pp_oauth` cookie and redirects to the URL from `start()`. When `configured` is false, it redirects to `/admin/?login=not_configured` and never calls `start`.
+  - A successful callback:
+    - passes the `pp_oauth` cookie value as `cookieState`;
+    - sets the exact `pp_admin` cookie attributes and clears `pp_oauth`;
+    - redirects to `/admin/`;
+    - stores only the sha256 of the token, and the new cookie then authenticates `GET live`;
+    - audits `login` with the email.
+  - A `not_admin` result redirects to `/admin/?login=not_admin` and audits `login_fail` with the email. Any other failure redirects to `/admin/?login=failed`. `?error=access_denied` redirects to `/admin/?login=cancelled` without calling `finish`.
+  - The 11th oauth request from one IP within 15 minutes redirects to `/admin/?login=too_many_attempts`, calls neither `start` nor `finish`, and writes no audit row.
+  - Logout clears `pp_admin`.
+  - Unknown user id gets 404 with no write.
+  - PATCH validation failures get 400.
+  - `PUT goo-id` taken gets 409 with `otherUserId`.
+  - The flag counts appear in `GET users` and `GET users/:id`, including `gooIdTaken` ≥ 1 on both users and a count of 2 after two `auth_fail` events. Events older than 7 days are not counted.
+  - Code revoke: 404 for an unknown code, 409 for a used one.
+  - `PATCH settings { killSwitch: true }` calls `hub.setKillSwitch(true)`.
+  - An `account_changed` event is written on a user PATCH.
+  - A request whose body is not a JSON object gets 400.
+
+## USER DECISION (2026-12-25): suspending a user invalidates their unused codes
+- When `PATCH users/:id` changes `status` to `suspended` or `revoked`, revoke every unused code of that user in the same transaction as the status change. Unused means `used_at IS NULL AND revoked_at IS NULL`, and revoking sets `revoked_at = now()`.
+  - Add a repo helper such as `revokeUserCodes(db, userId, now) → count` in server/repo/codes.js.
+  - Write audit `codes_revoke` with `target: 'user:' + id` and `after: { count, reason: 'status:' + newStatus }`, but only when the count is above 0. Do not put the codes in the audit.
+  - The other effects stay in the existing order: `hub.disarm(id, 'suspended')`, kick, the `account_changed` event, and the audit of the change.
+- Reactivation (status back to `active`) never un-revokes codes. The admin issues a fresh code.
+- `POST users/:id/codes` returns 409 `{ error: 'user_not_active' }` while the user's status is not `active`.
+- Codes not linked to any user (`user_id` NULL) are unaffected. The admin revokes those individually.
+- Tests:
+  - Suspending a user with 2 unused codes and 1 used code revokes exactly the 2 unused ones, and a later activate with one of them is refused as `code_revoked`.
+  - Revoking a user does the same.
+  - Reactivating leaves the codes revoked.
+  - Issuing a code for a suspended user returns 409.
